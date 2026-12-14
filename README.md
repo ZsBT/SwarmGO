@@ -1,0 +1,128 @@
+[![Docker Image](https://github.com/ZsBT/SwarmGO/actions/workflows/docker-build-push.yml/badge.svg)](https://github.com/ZsBT/SwarmGO/actions/workflows/docker-build-push.yml)
+
+# Docker Swarm TUI: Project Guide
+
+## Project Overview
+
+A GO TUI that uses `/var/run/docker.sock` to manage docker swarm:
+- nodes
+- stacks
+- services
+- networks
+- secrets
+- configs
+
+Containers and volumes are out of scope for now.
+
+Tools: Go + Moby SDK + Bubble Tea
+
+The application source is kept in `src/`
+
+## Key notes
+
+- The app itself needs no login; authentication data for external repositories is managed in Settings
+- use external libs if needed
+- no web UI for now
+- shortcut keys activate with Alt; bracketed letters mark the Alt+key (no single-key shortcuts, all Alt combos unique app-wide; Alt+Q quits the app)
+- use utf-8 icons
+- navigation via TAB/SHIFT+TAB (groups), then arrow keys and their vim-like h, j, k, l keys equivalent. home/end, pgup, pgdown if relevant.
+- during navigation, the currently selected item is slightly highlighted.
+- Insert/Delete key to add/remove items
+- tables auto-refresh on an interval unless a modal is open (Settings, default 10s, 0 disables)
+- Process: build only, the human tests. This dev environment has no Docker and will not have any; Dockerfile skipped for now.
+
+Update all MD files after each coding task (except bugfixes) if something relevant has changed.
+
+## HLD
+
+TUI with modal windows, configurable colors (default: grayscale).
+Settings are saved in the docker swarm config named `swarmgo_settings`, preferable in JSON format.
+
+The GO app reads and writes standard compose yaml files for each swarm stack. The stack name is derived from the yaml file.
+E.g., a guestbook.yaml contains the services for the stack `guestbook` like we used `docker stack deploy`.
+
+The available stacks are the yaml files in the directory defined in Settings.
+
+Upon any change of a service or stack, write it back to the relevant compose file, then deploy the stack so the daemon converges to the file. Services without a compose file are updated directly.
+
+On the main window (dashboard):
+- menu on the top row left aligned: N[O]DES, S[T]ACKS, S[E]RVICES, [N]ETWORKS, SEC[R]ETS, [C]ONFIGS ; right aligned: SETTIN[G]S
+- bracketed letter = Alt+that letter; each menu item opens its corresponding window.
+
+### Features
+
+#### Nodes window
+
+- table-like layout
+- one line per node, displays hostname,status,availability,manager status,engine version, labels
+- green if available, yellow on paused, blue when drain, red if unavailable/error
+- change availability: upon ENTER key on the current value, a list appears. by selecting one, another ENTER applies the new availability
+- add/remove labels with Insert/Delete
+- Alt+M promotes the selected node to manager, Alt+W demotes it to worker
+
+#### Networks window
+- filtered to the ones with the `overlay` driver only
+- table-like layout: name, stack, driver, attachable (yes/no), subnet (which is the IPAM IPv4 subnet)
+- on ENTER, a modal appears listing all attached containers
+- Delete key removes the selected network (with confirm)
+
+#### Services window
+- table-like layout, displaying: service name, image, sha, replicas, actions, nodes; all table columns size to fit their contents
+- replicas show the actual and expected count (e.g. 2/4). plus/minus keys increase/decrease the expected count by 1, applies immediately, except when global. ENTER on the replicas cell opens a count input. Scaling updates the service directly and writes back to the file, with no stack deploy. Global services show `glob` instead of a count.
+- image cell shows the image without the SHA. Alt+I (or ENTER on the image item) opens a dialog where the user types the new image; confirming updates the service
+- sha cell contains the first 8 characters of the SHA of image
+- nodes show which nodes the containers run on
+
+##### Buttons in actions cell:
+- Tasks: modal window appears that lists the timestamp, node, status, error
+- Update: check the latest SHA of the image tag then pin the service to it, making sure it will be pulled; applies to the selected service only, with no stack deploy and no file write-back
+- Delete
+- Advanced: change published ports and mounts
+- FOLLOW: continuous log view like `docker service logs --tail=1000 -f` (↑/↓ scroll, END follows, ESC closes)
+- TAB reaches the row items in order: image, replicas, then the Actions-cell buttons TAS[K]S UPD[A]TE DE[L]ETE AD[V]ANCED [F]OLLOW (←/→ to choose, ENTER to run); rows still move with ↑/↓ while there; ENTER on a row opens Tasks
+- Action shortcuts apply to the selected service: TAS[K]S, UPD[A]TE, DE[L]ETE, AD[V]ANCED, [F]OLLOW; Alt+I edits the image
+
+Rollback is deferred for now.
+
+#### Stack window
+- table-like layout. all available stacks listed: green if all services created, yellow if at least one service missing, red if all services missing. displays the actual and expected number of services (e.g. 10/12)
+- [S]TART stack (Alt+S): the user picks a stack (which is a yaml) file to deploy
+- STO[P] stack (Alt+P): removes all of its services
+- E[D]IT stack (Alt+D): manual edit, call default external editor (or defined by env var EDITOR), then confirm to deploy after validation
+- G[U]IDED edit (Alt+U): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service; emptied lists are removed from the file instead of left as `[]`
+- ENTER: redirects to Services window, with its table filtered to this stack
+- Deploy builds swarm specs from compose (services, networks, file-based secrets/configs); unsupported keys are listed as warnings, prune candidates are shown before confirming; services already matching the daemon are skipped (marked `=` in the plan) so untouched services never roll; updates carry the running image digest so a tag-only file never unpins services; tag-only images missing a daemon digest are resolved from the registry and pinned (lookup failures warn and deploy unpinned)
+- Every in-app YAML write (Services edits, Secrets/Configs versioning, guided edits) triggers a full stack deploy automatically; these auto-deploys never prune, only explicit Alt+S does
+
+All Alt shortcuts are unique app-wide — menu: O T E N R C G; stack actions: S P D U; service actions: K A L V F; service image: I; node actions: M W; Q quits.
+
+#### Secrets and Configs window (one window; Alt+R focuses secrets, Alt+C configs)
+
+- add/delete/edit its items
+- edit = recreate with versioning (name_vN), then update the affected stack/service
+- values starting with @ are read from a file path
+- the app's own swarmgo_settings config is hidden from this window
+
+#### Settings window
+- authentication data for external repositories
+- stacks directory (location of the compose yaml files)
+- color theme (default grayscale; also blue, green, red, purple, yellow, orange)
+- table refresh interval in seconds (default 10, 0 disables)
+
+## Build and run
+
+- Build: `cd src && go build -o ../dist/swarmgo .`
+- Docker build: `docker build -t swarmgo-builder .` once, then `docker run --rm -v "$PWD/src:/src" -v "$PWD/dist:/dist" swarmgo-builder` (runs gofmt, vet, test, then writes `dist/swarmgo`; pass `build`, `test`, or `vet` for one step; `-e GOOS=windows` builds `swarmgo.exe`)
+- Run: `./dist/swarmgo` (needs `/var/run/docker.sock`; without Docker it shows an error state but stays usable for Settings defaults)
+- Version: `./dist/swarmgo --version`
+- Tests: `cd src && go test ./...`
+- Release: push a tag like `v0.1.25` (must match `src/version.go`) and the release workflow builds linux/amd64 and attaches it to a GitHub release
+
+## Progress, current status
+
+- [x] Nodes window
+- [x] Settings window
+- [x] Networks window
+- [x] Services window
+- [x] Stack window
+- [x] Secrets and Configs window

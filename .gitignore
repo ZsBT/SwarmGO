@@ -1,0 +1,21 @@
+# Build output
+dist/
+*.exe
+*.test
+*.out
+
+# Go
+vendor/
+*.coverprofile
+coverage.out
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+*~
+*.bak
+
+# OS
+.DS_Store
+Thumbs.db

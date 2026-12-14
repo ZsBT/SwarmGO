@@ -1,0 +1,49 @@
+# Release: pushing a tag like v0.1.25 builds the linux/amd64 binary and
+# attaches it to a GitHub release. The tag must match src/version.go.
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check tag matches version.go
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(grep -o '"[0-9][^"]*"' src/version.go | tr -d '"')"
+          if [ "$tag" != "$ver" ]; then
+            echo "tag v$tag does not match src/version.go ($ver)" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+
+      - name: Gates
+        working-directory: src
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
+
+      - name: Build linux/amd64
+        run: |
+          mkdir -p dist
+          cd src
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../dist/swarmgo-linux-amd64 .
+          ./../dist/swarmgo-linux-amd64 --version
+
+      - name: Create release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes dist/swarmgo-linux-amd64
