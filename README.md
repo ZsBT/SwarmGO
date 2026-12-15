@@ -5,6 +5,7 @@
 ## Project Overview
 
 A GO TUI that uses `/var/run/docker.sock` to manage docker swarm:
+
 - nodes
 - stacks
 - services
@@ -23,7 +24,7 @@ The application source is kept in `src/`
 - The app itself needs no login; authentication data for external repositories is managed in Settings
 - use external libs if needed
 - no web UI for now
-- shortcut keys activate with Alt; bracketed letters mark the Alt+key (no single-key shortcuts, all Alt combos unique app-wide; Alt+Q quits the app)
+- shortcut keys activate with Alt; bracketed letters mark the Alt+key (no single-key shortcuts; Alt combos are unique per window and never collide with the menu; Alt+Q quits the app)
 - use utf-8 icons
 - navigation via TAB/SHIFT+TAB (groups), then arrow keys and their vim-like h, j, k, l keys equivalent. home/end, pgup, pgdown if relevant.
 - during navigation, the currently selected item is slightly highlighted.
@@ -63,14 +64,14 @@ On the main window (dashboard):
 #### Networks window
 - filtered to the ones with the `overlay` driver only
 - table-like layout: name, stack, driver, attachable (yes/no), subnet (which is the IPAM IPv4 subnet)
-- on ENTER, a modal appears listing all attached containers
+- on ENTER, a modal appears listing all attached services
 - Delete key removes the selected network (with confirm)
 
 #### Services window
 - table-like layout, displaying: service name, image, sha, replicas, nodes; all table columns size to fit their contents; a service line is red while actual and expected replica counts differ
 - `/` opens a search box next to the title; from 3 characters the list filters on name, image, and nodes (ENTER keeps the filter, ESC clears it)
 - replicas show the actual and expected count (e.g. 2/4). plus/minus keys increase/decrease the expected count by 1, applies immediately, except when global. ENTER on the replicas cell opens a count input. Scaling updates the service directly and writes back to the file, with no stack deploy. Global services show `glob` instead of a count.
-- image cell shows the image without the SHA. Alt+I (or ENTER on the image item) opens a dialog where the user types the new image; confirming updates the service
+- image cell shows the image without the SHA. Alt+I (or ENTER on the image item) opens a dialog where the user types the new image; confirming updates the service; any deploy warnings open in an info box
 - sha cell contains the first 8 characters of the SHA of image
 - nodes show which nodes the containers run on
 
@@ -79,9 +80,9 @@ On the main window (dashboard):
 - Update: check the latest SHA of the image tag then pin the service to it, making sure it will be pulled; applies to the selected service only, with no stack deploy and no file write-back
 - Delete
 - Advanced: change published ports and mounts
-- FOLLOW: continuous log view like `docker service logs --tail=1000 -f` (↑/↓ scroll, END follows, ESC closes)
+- FOLLOW: continuous log view like `docker service logs --tail=100 -f` (↑/↓ scroll, END follows, ESC closes)
 - TAB reaches the row items image and replicas (←/→ to choose, ENTER to edit); rows still move with ↑/↓ while there; ENTER on a row opens Tasks
-- Actions run via shortcuts on the selected service: Alt-K Tasks, Alt-A Update, Alt-L Delete, Alt-V Advanced, Alt-F Follow; Alt+I edits the image (no per-row buttons)
+- Actions run via shortcuts on the selected service: Alt-K Tasks, Alt-U Update, Alt-L Delete, Alt-F Follow; Alt+I edits the image (no per-row buttons)
 
 Rollback is deferred for now.
 
@@ -90,12 +91,13 @@ Rollback is deferred for now.
 - [S]TART stack (Alt+S): the user picks a stack (which is a yaml) file to deploy
 - STO[P] stack (Alt+P): removes all of its services
 - E[D]IT stack (Alt+D): manual edit, call default external editor (or defined by env var EDITOR), then confirm to deploy after validation
-- G[U]IDED edit (Alt+U): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service; emptied lists are removed from the file instead of left as `[]`
+- Guided edit (Alt+Z): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; fields cover entrypoint, command, OOM score (-1000…1000) and container labels besides image/replicas/mode; sections cover Limits (cpu/mem/pids), Update/Rollback policy (parallelism, order, ...), Restart policy, Healthcheck and Stop (signal, grace period) as validated KEY=value rows; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service, INSERT on constraints offers node roles, hostnames, IDs, platforms and full node/engine label `key==value` pairs plus a custom-constraint item, and INSERT on Limits/Update/Rollback/Restart/Health/Stop offers the known keys with value hints, listing each fixed value (failure_action, order, ...) as its own immediately-inserted choice (rollback failure_action is pause|continue per the CLI reference); ↑/↓ or k/j move between fields and rows, TAB jumps to the save/cancel row and back; emptied lists are removed from the file instead of left as `[]`
+- Bulk update (Alt+U): check every service in the stack for a newer image digest, confirm, and pin the outdated ones (direct updates, no stack deploy)
 - ENTER: redirects to Services window, with its table filtered to this stack
 - Deploy builds swarm specs from compose (services, networks, file-based secrets/configs); unsupported keys are listed as warnings, prune candidates are shown before confirming; services already matching the daemon are skipped (marked `=` in the plan) so untouched services never roll; updates carry the running image digest so a tag-only file never unpins services; tag-only images missing a daemon digest are resolved from the registry and pinned (lookup failures warn and deploy unpinned)
 - Every in-app YAML write (Services edits, Secrets/Configs versioning, guided edits) triggers a full stack deploy automatically; these auto-deploys never prune, only explicit Alt+S does
 
-All Alt shortcuts are unique app-wide — menu: O T E N R C G; stack actions: S P D U; service actions: K A L V F; service image: I; node actions: M W; Q quits.
+Alt shortcuts are unique per window and never collide with the menu — menu: O T E N R C G; stack actions: S P D Z U; service actions: K U L F; service image: I; node actions: M W; Q quits. U updates in both windows: the selected service in Services, the whole stack in Stacks.
 
 #### Secrets and Configs window (one window; Alt+R focuses secrets, Alt+C configs)
 

@@ -57,6 +57,10 @@ func (c *Client) ctx() (context.Context, context.CancelFunc) {
 type NodeInfo struct {
 	ID           string
 	Hostname     string
+	Role         string // worker, manager
+	PlatformOS   string
+	PlatformArch string
+	EngineLabels map[string]string
 	State        string // ready, down, ...
 	Availability string // active, pause, drain
 	Manager      string
@@ -87,9 +91,17 @@ func nodeInfoOf(n swarm.Node) NodeInfo {
 	for k, v := range n.Spec.Annotations.Labels {
 		labels[k] = v
 	}
+	engineLabels := make(map[string]string, len(n.Description.Engine.Labels))
+	for k, v := range n.Description.Engine.Labels {
+		engineLabels[k] = v
+	}
 	return NodeInfo{
 		ID:           n.ID,
 		Hostname:     n.Description.Hostname,
+		Role:         string(n.Spec.Role),
+		PlatformOS:   n.Description.Platform.OS,
+		PlatformArch: n.Description.Platform.Architecture,
+		EngineLabels: engineLabels,
 		State:        string(n.Status.State),
 		Availability: string(n.Spec.Availability),
 		Manager:      FormatManager(n),

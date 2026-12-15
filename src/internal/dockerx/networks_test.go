@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/swarm"
 )
 
 func TestIPv4Subnet(t *testing.T) {
@@ -31,10 +32,6 @@ func TestNetworkInfoOf(t *testing.T) {
 		Attachable: true,
 		IPAM:       network.IPAM{Config: []network.IPAMConfig{{Subnet: "10.0.9.0/24"}}},
 		Labels:     map[string]string{StackNamespaceLabel: "demo"},
-		Containers: map[string]network.EndpointResource{
-			"1": {Name: "web.1", IPv4Address: "10.0.9.2/24"},
-			"2": {Name: "db.1", IPv4Address: "10.0.9.3/24"},
-		},
 	}
 	got := NetworkInfoOf(n)
 	if got.Name != "demo_net" || got.Stack != "demo" || got.Subnet != "10.0.9.0/24" {
@@ -43,12 +40,33 @@ func TestNetworkInfoOf(t *testing.T) {
 	if !got.Attachable {
 		t.Error("attachable lost")
 	}
-	if len(got.Containers) != 2 || got.Containers[0].Name != "db.1" {
-		t.Errorf("containers = %+v, want sorted by name", got.Containers)
-	}
 	plain := NetworkInfoOf(network.Inspect{Name: "x"})
 	if plain.Stack != "-" || plain.Subnet != "-" {
 		t.Errorf("defaults: %+v", plain)
+	}
+}
+
+func TestServicesOnNetwork(t *testing.T) {
+	svc := func(name string, targets ...string) swarm.Service {
+		s := swarm.Service{}
+		s.Spec.Name = name
+		for _, target := range targets {
+			s.Spec.TaskTemplate.Networks = append(s.Spec.TaskTemplate.Networks,
+				swarm.NetworkAttachmentConfig{Target: target})
+		}
+		return s
+	}
+	services := []swarm.Service{
+		svc("st_web", "netid1"),
+		svc("st_db", "other"),
+		svc("st_api", "net1"),
+	}
+	got := ServicesOnNetwork(services, "netid1", "net1")
+	if len(got) != 2 || got[0] != "st_api" || got[1] != "st_web" {
+		t.Fatalf("services = %v", got)
+	}
+	if got := ServicesOnNetwork(services, "noid", "noname"); len(got) != 0 {
+		t.Fatalf("unattached = %v", got)
 	}
 }
 

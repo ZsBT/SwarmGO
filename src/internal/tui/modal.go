@@ -210,9 +210,10 @@ func (m CheckListModal) View(st theme.Styles, w, h int) string {
 
 // SearchItem is one entry of the search modal.
 type SearchItem struct {
-	Kind  string // network, secret, config
-	Label string
-	Added bool // already attached
+	Kind   string // network, secret, config, ...
+	Label  string
+	Detail string // muted hint shown after the kind
+	Added  bool   // already attached
 }
 
 // SearchModal is a filter-as-you-type list rendered as a centered modal box.
@@ -250,7 +251,8 @@ func (m *SearchModal) Filtered() []SearchItem {
 	}
 	var out []SearchItem
 	for _, it := range m.Items {
-		if strings.Contains(strings.ToLower(it.Label), q) {
+		if strings.Contains(strings.ToLower(it.Label), q) ||
+			strings.Contains(strings.ToLower(it.Detail), q) {
 			out = append(out, it)
 		}
 	}
@@ -343,9 +345,13 @@ func (m SearchModal) View(st theme.Styles, w, h int) string {
 	}
 	for i := m.Offset; i < end; i++ {
 		text := items[i].Label + "  [" + items[i].Kind + "]" + addedMark(items[i])
-		line := "  " + text
+		detail := ""
+		if items[i].Detail != "" {
+			detail = "  " + st.Muted.Render(items[i].Detail)
+		}
+		line := "  " + text + detail
 		if i == m.Cursor {
-			line = st.Selected.Render("▸ " + text)
+			line = st.Selected.Render("▸ "+text) + detail
 		}
 		b.WriteString(line + "\n")
 	}

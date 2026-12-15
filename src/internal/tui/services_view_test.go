@@ -188,3 +188,26 @@ func TestServiceMismatchRed(t *testing.T) {
 		t.Errorf("mismatched fg = %v", fg)
 	}
 }
+
+func TestServiceOpWarningsModal(t *testing.T) {
+	m := testServicesModel()
+	m.Update(serviceOpMsg{what: "image updated", warnings: []string{"w1", "w2"}})
+	if m.info == nil {
+		t.Fatal("no warnings modal")
+	}
+	if len(m.info.Options) != 2 {
+		t.Fatalf("options = %v", m.info.Options)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.info != nil {
+		t.Error("modal did not close")
+	}
+}
+
+func TestServiceOpNoWarningsNoModal(t *testing.T) {
+	m := testServicesModel()
+	m.Update(serviceOpMsg{what: "scaled to 2"})
+	if m.info != nil {
+		t.Error("unexpected modal")
+	}
+}

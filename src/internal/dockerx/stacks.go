@@ -243,8 +243,7 @@ func (c *Client) ApplyPlan(plan *compose.Plan, authFor func(image string) string
 				return res, err
 			}
 			spec = restoreDigest(sp.Name, spec, auth, c.LatestDigest, &res)
-			if _, err := c.cli.ServiceCreate(ctx, spec,
-				swarm.ServiceCreateOptions{EncodedRegistryAuth: auth}); err != nil {
+			if err := c.createService(ctx, spec, auth); err != nil {
 				return res, fmt.Errorf("%s: %w", sp.Name, err)
 			}
 			res.Created = append(res.Created, sp.Name)
@@ -265,8 +264,7 @@ func (c *Client) ApplyPlan(plan *compose.Plan, authFor func(image string) string
 		if err != nil {
 			return res, err
 		}
-		if _, err := c.cli.ServiceUpdate(ctx, sp.ID, current.Version, spec,
-			swarm.ServiceUpdateOptions{EncodedRegistryAuth: auth}); err != nil {
+		if err := c.updateService(ctx, sp.ID, current.Version, spec, auth); err != nil {
 			return res, fmt.Errorf("%s: %w", sp.Name, err)
 		}
 		res.Updated = append(res.Updated, sp.Name)

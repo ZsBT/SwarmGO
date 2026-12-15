@@ -169,6 +169,18 @@ func BuildServicePlan(f *File, stack, svc string, view DaemonView) (*ServicePlan
 	} else if grace != nil {
 		cspec.StopGracePeriod = grace
 	}
+	if sign, err := f.getStopSignal(svc); err != nil {
+		return nil, nil, nil, err
+	} else if sign != "" {
+		cspec.StopSignal = sign
+	}
+	if s := mustStr(f.GetScalar(svc, "oom_score_adj")); s != "" {
+		v, convErr := strconv.ParseInt(s, 10, 64)
+		if convErr != nil {
+			return nil, nil, nil, fmt.Errorf("service %q: bad oom_score_adj %q", svc, s)
+		}
+		cspec.OomScoreAdj = v
+	}
 	if hc, warnText, err := f.getHealthcheck(svc); err != nil {
 		return nil, nil, nil, err
 	} else {
@@ -458,6 +470,14 @@ func (f *File) getDuration(svc, key string) (*time.Duration, error) {
 	return &d, nil
 }
 
+func (f *File) getStopSignal(svc string) (string, error) {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return "", err
+	}
+	return scalarOf(mapValue(n, "stop_signal")), nil
+}
+
 func (f *File) getHealthcheck(svc string) (*container.HealthConfig, string, error) {
 	n, err := f.ServiceNode(svc)
 	if err != nil {
@@ -474,6 +494,8 @@ func (f *File) getHealthcheck(svc string) (*container.HealthConfig, string, erro
 			for _, e := range test.Content {
 				out.Test = append(out.Test, scalarOf(e))
 			}
+		} else if s := scalarOf(test); s == "NONE" {
+			out.Test = []string{"NONE"}
 		} else if s := scalarOf(test); s != "" {
 			out.Test = []string{"CMD-SHELL", s}
 		}
@@ -549,7 +571,7 @@ func (f *File) getResources(svc string) (*swarm.ResourceRequirements, error) {
 		if m == nil || m.Kind != yaml.MappingNode {
 			continue
 		}
-		cpus, cerr := parseCPUs(scalarOf(mapValue(m, "cpus")))
+		cpus, cerr := ParseCPUs(scalarOf(mapValue(m, "cpus")))
 		if cerr != nil {
 			return nil, fmt.Errorf("service %q: bad cpus: %v", svc, cerr)
 		}
@@ -557,12 +579,22 @@ func (f *File) getResources(svc string) (*swarm.ResourceRequirements, error) {
 		if merr != nil {
 			return nil, fmt.Errorf("service %q: bad memory: %v", svc, merr)
 		}
-		if cpus == 0 && mem == 0 {
+		var pids int64
+		if part == "limits" {
+			if s := scalarOf(mapValue(m, "pids")); s != "" {
+				v, perr := strconv.ParseUint(s, 10, 64)
+				if perr != nil {
+					return nil, fmt.Errorf("service %q: bad pids %q", svc, s)
+				}
+				pids = int64(v)
+			}
+		}
+		if cpus == 0 && mem == 0 && pids == 0 {
 			continue
 		}
 		present = true
 		if part == "limits" {
-			out.Limits = &swarm.Limit{NanoCPUs: cpus, MemoryBytes: mem}
+			out.Limits = &swarm.Limit{NanoCPUs: cpus, MemoryBytes: mem, Pids: pids}
 		} else {
 			out.Reservations = &swarm.Resources{NanoCPUs: cpus, MemoryBytes: mem}
 		}
@@ -670,9 +702,9 @@ func unhandledKeys(f *File, svc string) []string {
 		"environment": true, "working_dir": true, "user": true, "labels": true,
 		"volumes": true, "ports": true, "networks": true, "secrets": true,
 		"configs": true, "extra_hosts": true, "deploy": true, "tty": true,
-		"stdin_open": true, "read_only": true, "stop_grace_period": true,
+		"stdin_open": true, "read_only": true, "stop_grace_period": true, "stop_signal": true,
 		"healthcheck": true, "logging": true, "sysctls": true, "dns": true,
-		"cap_add": true, "cap_drop": true,
+		"cap_add": true, "cap_drop": true, "oom_score_adj": true,
 	}
 	handledDeploy := map[string]bool{
 		"mode": true, "replicas": true, "labels": true, "placement": true,
@@ -768,8 +800,8 @@ func ParseMemory(s string) (int64, error) {
 	return int64(v * float64(mult)), nil
 }
 
-// parseCPUs parses a cpus value into NanoCPUs.
-func parseCPUs(s string) (int64, error) {
+// ParseCPUs parses a cpus value into NanoCPUs.
+func ParseCPUs(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return 0, nil

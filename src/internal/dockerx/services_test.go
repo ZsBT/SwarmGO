@@ -2,13 +2,26 @@ package dockerx
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 
-	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/swarm"
 	"swarmgo/internal/settings"
 )
+
+func TestIsIngressMissing(t *testing.T) {
+	daemonErr := errors.New("Error response from daemon: rpc error: code = FailedPrecondition desc = service needs ingress network, but no ingress network is present")
+	if !isIngressMissing(daemonErr) {
+		t.Error("daemon ingress error not recognized")
+	}
+	if isIngressMissing(errors.New("Error response from daemon: network not found")) {
+		t.Error("other daemon error misclassified")
+	}
+	if isIngressMissing(nil) {
+		t.Error("nil misclassified")
+	}
+}
 
 func TestDisplayImage(t *testing.T) {
 	if got := DisplayImage("nginx:1.25@sha256:abc"); got != "nginx:1.25" {
@@ -126,18 +139,6 @@ func TestParseMountInput(t *testing.T) {
 		if _, err := ParseMountInput(bad); err == nil {
 			t.Errorf("ParseMountInput(%q): expected error", bad)
 		}
-	}
-}
-
-func TestManagedMount(t *testing.T) {
-	if !ManagedMount(mount.Mount{Type: "bind", Source: "/a", Target: "/b"}) {
-		t.Error("plain bind should be managed")
-	}
-	if ManagedMount(mount.Mount{Type: "tmpfs", Target: "/b"}) {
-		t.Error("tmpfs should be kept")
-	}
-	if ManagedMount(mount.Mount{Type: "volume", Source: "v", Target: "/b", VolumeOptions: &mount.VolumeOptions{}}) {
-		t.Error("mount with options should be kept")
 	}
 }
 

@@ -6,28 +6,27 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestShortcutsUnique(t *testing.T) {
-	if !ShortcutsUnique() {
-		t.Errorf("duplicate Alt shortcut in %v", AllShortcutKeys())
+func TestShortcutsValid(t *testing.T) {
+	if !ShortcutsValid() {
+		t.Error("shortcut registry is not dispatch-safe")
 	}
 }
 
 func TestShortcutCount(t *testing.T) {
-	if got := len(AllShortcutKeys()); got != 20 {
-		t.Errorf("len = %d, want 20 (7 menu + 4 stack + 5 service + 1 item + 2 node + quit)", got)
+	n := len(Menu) + len(StackActions) + len(ServiceActions) + len(ServiceItemActions) + len(NodeActions) + 1
+	if n != 20 {
+		t.Errorf("registered = %d, want 20 (7 menu + 5 stack + 4 service + 1 item + 2 node + quit)", n)
 	}
 }
 
-func TestQuitKeyRegistered(t *testing.T) {
-	found := false
-	for _, k := range AllShortcutKeys() {
-		if k == QuitKey {
-			found = true
-		}
+func TestSharedKeysOnlyUpdate(t *testing.T) {
+	shared := SharedKeys()
+	if len(shared) != 1 || shared[0] != 'u' {
+		t.Errorf("shared = %q, want only 'u'", string(shared))
 	}
-	if !found {
-		t.Errorf("quit key %q not registered", QuitKey)
-	}
+}
+
+func TestQuitKeyGlobal(t *testing.T) {
 	if _, ok := MenuWindow(QuitKey); ok {
 		t.Error("quit key must not collide with a menu window")
 	}

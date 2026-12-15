@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -48,10 +49,45 @@ type editorDoneMsg struct {
 	err  error
 }
 
+// bulkItem is one service with a newer digest available.
+type bulkItem struct {
+	id     string
+	name   string
+	pinned string
+	auth   string
+}
+
+// bulkPending holds checked services awaiting confirm.
+type bulkPending struct {
+	stack    string
+	outdated []bulkItem
+	current  int
+}
+
+// bulkCheckedMsg carries outdated services of one stack.
+type bulkCheckedMsg struct {
+	stack    string
+	outdated []bulkItem
+	current  int
+	failed   int
+	firstErr string
+	err      error
+}
+
+// bulkAppliedMsg reports a bulk pin run.
+type bulkAppliedMsg struct {
+	stack    string
+	updated  int
+	current  int
+	failed   int
+	firstErr string
+}
+
 const (
 	confirmNone = iota
 	confirmDeploy
 	confirmStop
+	confirmBulk
 )
 
 // StacksModel is the Stack window.
@@ -76,6 +112,7 @@ type StacksModel struct {
 	pendingPlan   *compose.Plan
 	pendingPrune  []string
 	pendingStack  string
+	pendingBulk   *bulkPending
 }
 
 // NewStacksModel creates the Stack window.
@@ -232,13 +269,21 @@ func (m *StacksModel) Update(msg tea.Msg) tea.Cmd {
 			return emitStatus("stop: " + msg.err.Error())
 		}
 		return tea.Batch(m.Load(), emitStatus(fmt.Sprintf("stopped, %d services removed ✓", len(msg.names))))
+	case bulkCheckedMsg:
+		return m.applyBulkCheck(msg)
+	case bulkAppliedMsg:
+		status := fmt.Sprintf("%s: %d updated, %d current", msg.stack, msg.updated, msg.current)
+		if msg.failed > 0 {
+			status += fmt.Sprintf(", %d failed (%s)", msg.failed, msg.firstErr)
+		}
+		return emitStatus(status + " ✓")
 	case editorDoneMsg:
 		return m.afterEdit(msg)
 	case guidedLoadedMsg:
 		if msg.err != nil {
 			return emitStatus("guided edit: " + msg.err.Error())
 		}
-		m.guided = NewGuidedModel(msg.stack, msg.svc, msg.file, msg.nets, msg.secrets, msg.configs)
+		m.guided = NewGuidedModel(msg.stack, msg.svc, msg.file, msg.nets, msg.secrets, msg.configs, msg.nodes)
 		return nil
 	}
 
@@ -300,10 +345,14 @@ func (m *StacksModel) handleKey(key string) tea.Cmd {
 			m.confirm = nil
 			m.confirmAction = confirmNone
 			if idx == 1 {
-				if action == confirmDeploy {
+				switch action {
+				case confirmDeploy:
 					return m.deployPending()
+				case confirmBulk:
+					return m.applyBulk()
+				default:
+					return m.stopSelected()
 				}
-				return m.stopSelected()
 			}
 		}
 		return nil
@@ -359,8 +408,10 @@ func (m *StacksModel) handleAlt(r rune) tea.Cmd {
 		return nil
 	case 'd':
 		return m.manualEdit(s)
-	case 'u':
+	case 'z':
 		return m.openGuided(s)
+	case 'u':
+		return m.bulkUpdate(s)
 	}
 	return nil
 }
@@ -572,11 +623,16 @@ func (m *StacksModel) openGuidedSvc(stack, svc string) tea.Cmd {
 		if err != nil {
 			return guidedLoadedMsg{err: err}
 		}
+		var nodes []dockerx.NodeInfo
+		if list, err := m.docker.ListNodes(); err == nil {
+			nodes = list
+		}
 		return guidedLoadedMsg{
 			stack: stack, svc: svc, file: f,
 			nets:    sortedKeys(view.Networks),
 			secrets: sortedKeys(view.Secrets),
 			configs: sortedKeys(view.Configs),
+			nodes:   nodes,
 		}
 	}
 }
@@ -609,6 +665,116 @@ func (m *StacksModel) applyGuided(g *GuidedModel) tea.Cmd {
 	}
 }
 
+// bulkUpdate checks the selected stack for newer image digests.
+func (m *StacksModel) bulkUpdate(s dockerx.StackInfo) tea.Cmd {
+	if m.docker == nil {
+		return emitStatus("cannot bulk update: " + errNoDocker.Error())
+	}
+	auths := m.registries
+	return func() tea.Msg {
+		services, err := m.docker.ListServices()
+		if err != nil {
+			return bulkCheckedMsg{stack: s.Name, err: err}
+		}
+		var wanted []dockerx.ServiceInfo
+		for _, svc := range services {
+			if svc.Stack == s.Name {
+				wanted = append(wanted, svc)
+			}
+		}
+		var mu sync.Mutex
+		var outdated []bulkItem
+		var current, failed int
+		var firstErr string
+		var wg sync.WaitGroup
+		for _, svc := range wanted {
+			wg.Add(1)
+			go func(svc dockerx.ServiceInfo) {
+				defer wg.Done()
+				image := dockerx.DisplayImage(svc.FullImage)
+				auth := dockerx.AuthForImage(auths, image)
+				digest, err := m.docker.LatestDigestCheck(image, auth)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					failed++
+					if firstErr == "" {
+						firstErr = svc.Name + ": " + err.Error()
+					}
+					return
+				}
+				if strings.HasSuffix(svc.FullImage, "@"+digest) {
+					current++
+					return
+				}
+				outdated = append(outdated, bulkItem{id: svc.ID, name: svc.Name, pinned: image + "@" + digest, auth: auth})
+			}(svc)
+		}
+		wg.Wait()
+		sort.Slice(outdated, func(i, j int) bool { return outdated[i].name < outdated[j].name })
+		return bulkCheckedMsg{stack: s.Name, outdated: outdated, current: current, failed: failed, firstErr: firstErr}
+	}
+}
+
+func (m *StacksModel) applyBulkCheck(msg bulkCheckedMsg) tea.Cmd {
+	if msg.err != nil {
+		return emitStatus("bulk check: " + msg.err.Error())
+	}
+	if len(msg.outdated) == 0 {
+		if msg.current == 0 && msg.failed == 0 {
+			return emitStatus("no services in " + msg.stack)
+		}
+		status := fmt.Sprintf("%s: all %d current", msg.stack, msg.current)
+		if msg.failed > 0 {
+			status += fmt.Sprintf(", %d check failed (%s)", msg.failed, msg.firstErr)
+		}
+		return emitStatus(status)
+	}
+	m.pendingBulk = &bulkPending{stack: msg.stack, outdated: msg.outdated, current: msg.current}
+	m.confirmAction = confirmBulk
+	names := make([]string, 0, len(msg.outdated))
+	for _, it := range msg.outdated {
+		names = append(names, it.name)
+	}
+	title := fmt.Sprintf("Update %d in %s? %s", len(msg.outdated), msg.stack, trunc(strings.Join(names, ", "), 60))
+	m.confirm = &OptionModal{Title: title, Options: []string{"Cancel", "Update"}}
+	return nil
+}
+
+// applyBulk pins the checked outdated services.
+func (m *StacksModel) applyBulk() tea.Cmd {
+	pending := m.pendingBulk
+	m.pendingBulk = nil
+	if m.docker == nil || pending == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		var mu sync.Mutex
+		var updated, failed int
+		var firstErr string
+		var wg sync.WaitGroup
+		for _, it := range pending.outdated {
+			wg.Add(1)
+			go func(it bulkItem) {
+				defer wg.Done()
+				err := m.docker.SetServiceImage(it.id, it.pinned, it.auth)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					failed++
+					if firstErr == "" {
+						firstErr = it.name + ": " + err.Error()
+					}
+					return
+				}
+				updated++
+			}(it)
+		}
+		wg.Wait()
+		return bulkAppliedMsg{stack: pending.stack, updated: updated, current: pending.current, failed: failed, firstErr: firstErr}
+	}
+}
+
 // View renders the Stack window in a w*h area.
 func (m *StacksModel) View(w, h int) string {
 	if m.guided != nil {
@@ -636,5 +802,5 @@ func (m *StacksModel) View(w, h int) string {
 		return "\n  " + m.st.Muted.Render("no stack files in "+m.stacksDir)
 	}
 	return m.st.Accent.Render("Stacks") + "\n\n" + m.table.View() + "\n\n" +
-		m.st.Muted.Render("ENTER services • Alt+S start • Alt+P stop • Alt+D edit • Alt+U guided edit")
+		m.st.Muted.Render("ENTER services • Alt+S start • Alt+P stop • Alt+D edit • Alt+Z guided edit • Alt+U bulk update")
 }

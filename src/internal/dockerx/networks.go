@@ -6,16 +6,11 @@ import (
 
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/swarm"
 )
 
 // StackNamespaceLabel marks resources created by a stack deploy.
 const StackNamespaceLabel = "com.docker.stack.namespace"
-
-// EndpointInfo is one container attached to a network.
-type EndpointInfo struct {
-	Name string
-	IPv4 string
-}
 
 // NetworkInfo is one overlay network in display form.
 type NetworkInfo struct {
@@ -25,10 +20,11 @@ type NetworkInfo struct {
 	Driver     string
 	Attachable bool
 	Subnet     string
-	Containers []EndpointInfo
+	Services   []string
 }
 
-// ListOverlayNetworks returns all overlay networks ordered by name.
+// ListOverlayNetworks returns all overlay networks ordered by name,
+// with the names of their attached services.
 func (c *Client) ListOverlayNetworks() ([]NetworkInfo, error) {
 	ctx, cancel := c.ctx()
 	defer cancel()
@@ -38,15 +34,37 @@ func (c *Client) ListOverlayNetworks() ([]NetworkInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	services, err := c.cli.ServiceList(ctx, swarm.ServiceListOptions{})
+	if err != nil {
+		return nil, err
+	}
 	out := make([]NetworkInfo, 0, len(list))
 	for _, n := range list {
 		if n.Driver != "overlay" {
 			continue
 		}
-		out = append(out, NetworkInfoOf(n))
+		info := NetworkInfoOf(n)
+		info.Services = ServicesOnNetwork(services, n.ID, n.Name)
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// ServicesOnNetwork returns the sorted names of the services attached to
+// a network, matching attachments by network ID or name.
+func ServicesOnNetwork(services []swarm.Service, netID, netName string) []string {
+	var out []string
+	for _, s := range services {
+		for _, att := range s.Spec.TaskTemplate.Networks {
+			if att.Target == netID || att.Target == netName {
+				out = append(out, s.Spec.Name)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // NetworkInfoOf maps a network inspect document to display form.
@@ -55,11 +73,6 @@ func NetworkInfoOf(n network.Inspect) NetworkInfo {
 	if stack == "" {
 		stack = "-"
 	}
-	endpoints := make([]EndpointInfo, 0, len(n.Containers))
-	for _, e := range n.Containers {
-		endpoints = append(endpoints, EndpointInfo{Name: e.Name, IPv4: e.IPv4Address})
-	}
-	sort.Slice(endpoints, func(i, j int) bool { return endpoints[i].Name < endpoints[j].Name })
 	return NetworkInfo{
 		ID:         n.ID,
 		Name:       n.Name,
@@ -67,7 +80,6 @@ func NetworkInfoOf(n network.Inspect) NetworkInfo {
 		Driver:     n.Driver,
 		Attachable: n.Attachable,
 		Subnet:     IPv4Subnet(n.IPAM),
-		Containers: endpoints,
 	}
 }
 

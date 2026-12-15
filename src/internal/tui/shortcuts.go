@@ -2,6 +2,7 @@
 package tui
 
 import (
+	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -48,7 +49,8 @@ var StackActions = []StackAction{
 	{'s', "start", "[S]TART"},
 	{'p', "stop", "STO[P]"},
 	{'d', "edit", "E[D]IT"},
-	{'u', "guided", "G[U]IDED"},
+	{'z', "guided", "GUIDED"},
+	{'u', "bulk", "[U]PDATE STACK"},
 }
 
 // ServiceAction is one services-window action; Alt shortcuts are unique
@@ -62,9 +64,8 @@ type ServiceAction struct {
 // ServiceActions lists the service action shortcuts in runAction order.
 var ServiceActions = []ServiceAction{
 	{'k', "tasks", "TAS[K]S"},
-	{'a', "update", "UPD[A]TE"},
+	{'u', "update", "[U]PDATE"},
 	{'l', "delete", "DE[L]ETE"},
-	{'v', "advanced", "AD[V]ANCED"},
 	{'f', "follow", "[F]OLLOW"},
 }
 
@@ -97,37 +98,89 @@ func AltRune(msg tea.KeyMsg) (rune, bool) {
 	return []rune(strings.ToLower(string(msg.Runes)))[0], true
 }
 
-// AllShortcutKeys returns every registered Alt shortcut in lowercase.
-func AllShortcutKeys() []rune {
-	keys := make([]rune, 0, len(Menu)+len(StackActions)+len(ServiceActions)+len(NodeActions)+1)
+// shortcutScopes returns the key lists whose internal uniqueness matters:
+// the global menu scope (plus quit) and one scope per window with Alt
+// actions. ServiceItemActions belong to the services scope.
+func shortcutScopes() (global []rune, windows [][]rune) {
 	for _, m := range Menu {
-		keys = append(keys, m.Key)
+		global = append(global, m.Key)
 	}
+	global = append(global, QuitKey)
+	var stack, service, node []rune
 	for _, a := range StackActions {
-		keys = append(keys, a.Key)
+		stack = append(stack, a.Key)
 	}
 	for _, a := range ServiceActions {
-		keys = append(keys, a.Key)
+		service = append(service, a.Key)
 	}
 	for _, a := range ServiceItemActions {
-		keys = append(keys, a.Key)
+		service = append(service, a.Key)
 	}
 	for _, a := range NodeActions {
-		keys = append(keys, a.Key)
+		node = append(node, a.Key)
 	}
-	return append(keys, QuitKey)
+	return global, [][]rune{stack, service, node}
 }
 
-// ShortcutsUnique reports whether all Alt shortcuts are unique app-wide.
-func ShortcutsUnique() bool {
+func runesUnique(keys []rune) bool {
 	seen := map[rune]bool{}
-	for _, k := range AllShortcutKeys() {
+	for _, k := range keys {
 		if seen[k] {
 			return false
 		}
 		seen[k] = true
 	}
 	return true
+}
+
+// ShortcutsValid reports whether the registry is dispatch-safe: the menu
+// scope is unique, every window scope is internally unique, and no window
+// action collides with the menu or quit (those take precedence globally).
+// The same letter may repeat across windows for the same action.
+func ShortcutsValid() bool {
+	global, windows := shortcutScopes()
+	if !runesUnique(global) {
+		return false
+	}
+	reserved := map[rune]bool{}
+	for _, k := range global {
+		reserved[k] = true
+	}
+	for _, scope := range windows {
+		if !runesUnique(scope) {
+			return false
+		}
+		for _, k := range scope {
+			if reserved[k] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// SharedKeys returns letters registered in more than one window scope,
+// sorted. Only intentional same-action shares belong here.
+func SharedKeys() []rune {
+	_, windows := shortcutScopes()
+	counts := map[rune]int{}
+	for _, scope := range windows {
+		seen := map[rune]bool{}
+		for _, k := range scope {
+			if !seen[k] {
+				seen[k] = true
+				counts[k]++
+			}
+		}
+	}
+	var out []rune
+	for k, n := range counts {
+		if n > 1 {
+			out = append(out, k)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // MenuIndex returns the menu position of a window ID, or -1.

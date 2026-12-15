@@ -285,7 +285,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.nodes.Update(msg)
 	case networksLoadedMsg, networksOpMsg:
 		return m, m.networks.Update(msg)
-	case servicesLoadedMsg, serviceTasksMsg, serviceOpMsg, advancedLoadedMsg:
+	case servicesLoadedMsg, serviceTasksMsg, serviceOpMsg:
 		return m, m.services.Update(msg)
 	case stacksLoadedMsg, stackPlanMsg, stackDeployedMsg, stackRemovedMsg, editorDoneMsg, guidedLoadedMsg:
 		return m, m.stacks.Update(msg)

@@ -287,6 +287,9 @@ func containerEq(a, b *swarm.ContainerSpec) bool {
 	if !multisetEq(akeys, bkeys) {
 		return false
 	}
+	if a.StopSignal != b.StopSignal {
+		return false
+	}
 	if !reflect.DeepEqual(a.StopGracePeriod, b.StopGracePeriod) {
 		return false
 	}

@@ -9,8 +9,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/api/types/swarm"
 	"swarmgo/internal/compose"
 	"swarmgo/internal/dockerx"
 	"swarmgo/internal/settings"
@@ -32,16 +30,9 @@ type serviceTasksMsg struct {
 
 // serviceOpMsg reports the result of a service change.
 type serviceOpMsg struct {
-	what string
-	err  error
-}
-
-// advancedLoadedMsg carries the ports and mounts of one service.
-type advancedLoadedMsg struct {
-	svc    string
-	ports  []swarm.PortConfig
-	mounts []mount.Mount
-	err    error
+	what     string
+	warnings []string
+	err      error
 }
 
 // showServicesMsg switches to the Services window filtered to a stack.
@@ -55,7 +46,7 @@ const (
 	svcFieldCount
 )
 
-// Row items in TAB order: image, replicas. The K/A/L/V/F actions run via
+// Row items in TAB order: image, replicas. The K/U/L/F actions run via
 // Alt shortcuts only.
 const (
 	actImage = iota
@@ -63,7 +54,6 @@ const (
 	actTasks
 	actUpdate
 	actDelete
-	actAdvanced
 	actFollow
 	actCount
 )
@@ -89,13 +79,13 @@ type ServicesModel struct {
 	imageInput    *InputModal
 	tasksModal    *OptionModal
 	confirmModal  *OptionModal
-	advanced      *AdvancedModel
 	logViewer     *LogViewer
 	replicasInput *InputModal
 	search        textinput.Model
 	searchOpen    bool
 	searchQuery   string
 	visible       []dockerx.ServiceInfo
+	info          *OptionModal
 }
 
 // NewServicesModel creates the Services window.
@@ -185,8 +175,8 @@ func (m *ServicesModel) SetSize(h int) {
 
 // ModalOpen reports whether a modal or sub-mode captures keys.
 func (m *ServicesModel) ModalOpen() bool {
-	return m.advanced != nil || m.logViewer != nil || m.imageInput != nil || m.replicasInput != nil ||
-		m.tasksModal != nil || m.confirmModal != nil || m.searchOpen
+	return m.logViewer != nil || m.imageInput != nil || m.replicasInput != nil ||
+		m.tasksModal != nil || m.confirmModal != nil || m.searchOpen || m.info != nil
 }
 
 // Load fetches the service list.
@@ -292,13 +282,10 @@ func (m *ServicesModel) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			return emitStatus(msg.what + ": " + msg.err.Error())
 		}
-		return tea.Batch(m.Load(), emitStatus(msg.what+" ✓"))
-	case advancedLoadedMsg:
-		if msg.err != nil {
-			return emitStatus("advanced: " + msg.err.Error())
+		if len(msg.warnings) > 0 {
+			m.info = &OptionModal{Title: "Deploy warnings", Options: msg.warnings}
 		}
-		m.advanced = NewAdvancedModel(msg.svc, msg.ports, msg.mounts)
-		return nil
+		return tea.Batch(m.Load(), emitStatus(msg.what+" ✓"))
 	}
 
 	if m.logViewer != nil {
@@ -306,17 +293,6 @@ func (m *ServicesModel) Update(msg tea.Msg) tea.Cmd {
 		if m.logViewer.Done {
 			m.logViewer.Close()
 			m.logViewer = nil
-		}
-		return cmd
-	}
-	if m.advanced != nil {
-		cmd := m.advanced.Update(msg)
-		if m.advanced.Done {
-			adv := m.advanced
-			m.advanced = nil
-			if adv.Apply {
-				return m.applyAdvanced(adv)
-			}
 		}
 		return cmd
 	}
@@ -379,6 +355,12 @@ func (m *ServicesModel) Update(msg tea.Msg) tea.Cmd {
 	}
 	key := strings.ToLower(keyMsg.String())
 
+	if m.info != nil {
+		if _, done := m.info.Handle(key); done {
+			m.info = nil
+		}
+		return nil
+	}
 	if m.tasksModal != nil {
 		if _, done := m.tasksModal.Handle(key); done {
 			m.tasksModal = nil
@@ -458,12 +440,10 @@ func (m *ServicesModel) handleServiceAlt(r rune) tea.Cmd {
 	switch r {
 	case 'k':
 		return m.runAction(actTasks)
-	case 'a':
+	case 'u':
 		return m.runAction(actUpdate)
 	case 'l':
 		return m.runAction(actDelete)
-	case 'v':
-		return m.runAction(actAdvanced)
 	case 'f':
 		return m.runAction(actFollow)
 	case 'i':
@@ -499,22 +479,6 @@ func (m *ServicesModel) runAction(idx int) tea.Cmd {
 		return nil
 	case actFollow:
 		return m.openLogs()
-	case actAdvanced: // Advanced
-		return func() tea.Msg {
-			full, err := m.docker.InspectService(svc.ID)
-			if err != nil {
-				return advancedLoadedMsg{err: err}
-			}
-			var ports []swarm.PortConfig
-			if full.Spec.EndpointSpec != nil {
-				ports = full.Spec.EndpointSpec.Ports
-			}
-			var mounts []mount.Mount
-			if full.Spec.TaskTemplate.ContainerSpec != nil {
-				mounts = full.Spec.TaskTemplate.ContainerSpec.Mounts
-			}
-			return advancedLoadedMsg{svc: svc.Name, ports: ports, mounts: mounts}
-		}
 	}
 	return nil
 }
@@ -668,25 +632,6 @@ func (m *ServicesModel) deleteService() tea.Cmd {
 	}
 }
 
-func (m *ServicesModel) applyAdvanced(adv *AdvancedModel) tea.Cmd {
-	svc, ok := m.selected()
-	if !ok || m.docker == nil {
-		return nil
-	}
-	ports := append(append([]swarm.PortConfig{}, adv.ports...), adv.keptPorts...)
-	mounts := append(append([]mount.Mount{}, adv.mounts...), adv.keptMounts...)
-	managedPorts := append([]swarm.PortConfig{}, adv.ports...)
-	managedMounts := append([]mount.Mount{}, adv.mounts...)
-	return m.applyChange(svc, "ports and mounts updated", "advanced update",
-		func(f *compose.File) error {
-			if err := f.SetPorts(svc.ShortName, managedPorts); err != nil {
-				return err
-			}
-			return f.SetMounts(svc.ShortName, managedMounts)
-		},
-		func() error { return m.docker.SetServicePortsMounts(svc.ID, ports, mounts) })
-}
-
 // authFor returns the encoded registry auth matching an image, or "".
 func (m *ServicesModel) authFor(image string) string {
 	auth, ok := dockerx.FindRegistryAuth(m.registries, image)
@@ -744,7 +689,8 @@ func (m *ServicesModel) applyChange(svc dockerx.ServiceInfo, doneMsg, errWord st
 		if err != nil {
 			return serviceOpMsg{what: doneMsg + " (deploy failed: " + err.Error() + ")"}
 		}
-		return serviceOpMsg{what: doneMsg + deploySuffix(res, warns)}
+		all := append(append([]string{}, warns...), res.Warnings...)
+		return serviceOpMsg{what: doneMsg + deploySuffix(res, warns), warnings: all}
 	}
 }
 
@@ -771,9 +717,6 @@ func (m *ServicesModel) View(w, h int) string {
 	if m.logViewer != nil {
 		return m.logViewer.View(m.st, w, h)
 	}
-	if m.advanced != nil {
-		return m.advanced.View(m.st)
-	}
 	if m.imageInput != nil {
 		return m.imageInput.View(m.st, w, h)
 	}
@@ -785,6 +728,9 @@ func (m *ServicesModel) View(w, h int) string {
 	}
 	if m.confirmModal != nil {
 		return m.confirmModal.View(m.st, w, h)
+	}
+	if m.info != nil {
+		return m.info.View(m.st, w, h)
 	}
 	if m.loading {
 		return "\n  " + m.st.Muted.Render("loading services…")
@@ -813,7 +759,7 @@ func (m *ServicesModel) View(w, h int) string {
 		body += m.st.Muted.Render("no matches for \""+m.searchQuery+"\"") + "\n"
 	}
 	return head + "\n\n" + body + "\n" +
-		m.st.Muted.Render("ENTER tasks • Alt+I Image • Alt-K Tasks • Alt-A Update • Alt-L Delete • Alt-V Advanced • Alt-F Follow • / search")
+		m.st.Muted.Render("ENTER tasks • Alt+I Image • Alt-K Tasks • Alt-U Update • Alt-L Delete • Alt-F Follow • / search")
 }
 
 // focusedCellStyle highlights the selected image/replicas cell.
@@ -829,119 +775,6 @@ func trunc(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// AdvancedModel edits the ports and mounts of one service.
-type AdvancedModel struct {
-	svcName     string
-	ports       []swarm.PortConfig
-	keptPorts   []swarm.PortConfig
-	mounts      []mount.Mount
-	keptMounts  []mount.Mount
-	focus       int
-	portCursor  int
-	mountCursor int
-	input       *InputModal
-	inputPort   bool
-	editingIdx  int
-	Done        bool
-	Apply       bool
-}
-
-const (
-	advPorts = iota
-	advMounts
-	advApply
-	advCancel
-	advFieldCount
-)
-
-// NewAdvancedModel creates the advanced editor, splitting managed entries.
-func NewAdvancedModel(svc string, ports []swarm.PortConfig, mounts []mount.Mount) *AdvancedModel {
-	a := &AdvancedModel{svcName: svc, editingIdx: -1}
-	for _, p := range ports {
-		if dockerx.ManagedPort(p) {
-			a.ports = append(a.ports, p)
-		} else {
-			a.keptPorts = append(a.keptPorts, p)
-		}
-	}
-	for _, m := range mounts {
-		if dockerx.ManagedMount(m) {
-			a.mounts = append(a.mounts, m)
-		} else {
-			a.keptMounts = append(a.keptMounts, m)
-		}
-	}
-	return a
-}
-
-// Update handles messages for the advanced editor.
-func (a *AdvancedModel) Update(msg tea.Msg) tea.Cmd {
-	if a.input != nil {
-		val, cmd, done, cancelled := a.input.Handle(msg)
-		if !done {
-			return cmd
-		}
-		a.input = nil
-		if !cancelled {
-			return a.applyInput(val)
-		}
-		return cmd
-	}
-	keyMsg, ok := msg.(tea.KeyMsg)
-	if !ok {
-		return nil
-	}
-	switch strings.ToLower(keyMsg.String()) {
-	case "tab":
-		a.focus = (a.focus + 1) % advFieldCount
-	case "shift+tab":
-		a.focus = (a.focus - 1 + advFieldCount) % advFieldCount
-	case "esc":
-		a.Done = true
-	case "enter":
-		return a.handleEnter()
-	case "insert":
-		return a.handleInsert()
-	case "delete":
-		return a.handleDelete()
-	case "up", "k", "h":
-		a.moveCursor(-1)
-	case "down", "j", "l":
-		a.moveCursor(1)
-	case "home":
-		a.setCursor(0)
-	case "end":
-		a.setCursor(-1)
-	}
-	return nil
-}
-
-func (a *AdvancedModel) moveCursor(d int) {
-	switch a.focus {
-	case advPorts:
-		a.portCursor += d
-		a.portCursor = clampCursor(a.portCursor, len(a.ports))
-	case advMounts:
-		a.mountCursor += d
-		a.mountCursor = clampCursor(a.mountCursor, len(a.mounts))
-	}
-}
-
-func (a *AdvancedModel) setCursor(v int) {
-	switch a.focus {
-	case advPorts:
-		if v < 0 {
-			v = len(a.ports) - 1
-		}
-		a.portCursor = clampCursor(v, len(a.ports))
-	case advMounts:
-		if v < 0 {
-			v = len(a.mounts) - 1
-		}
-		a.mountCursor = clampCursor(v, len(a.mounts))
-	}
-}
-
 func clampCursor(v, n int) int {
 	if n == 0 {
 		return 0
@@ -953,151 +786,4 @@ func clampCursor(v, n int) int {
 		return n - 1
 	}
 	return v
-}
-
-func (a *AdvancedModel) handleEnter() tea.Cmd {
-	switch a.focus {
-	case advPorts:
-		if len(a.ports) == 0 {
-			return a.handleInsert()
-		}
-		a.inputPort = true
-		a.editingIdx = a.portCursor
-		a.input = NewInputModal("Edit port", "PUB:TGT[/proto][/mode]",
-			"ENTER apply • ESC cancel", 0)
-		a.input.SetValue(dockerx.FormatPortInput(a.ports[a.portCursor]))
-		return a.input.Focus()
-	case advMounts:
-		if len(a.mounts) == 0 {
-			return a.handleInsert()
-		}
-		a.inputPort = false
-		a.editingIdx = a.mountCursor
-		a.input = NewInputModal("Edit mount", "type:src:dst[:ro]",
-			"ENTER apply • ESC cancel", 0)
-		a.input.SetValue(dockerx.FormatMountInput(a.mounts[a.mountCursor]))
-		return a.input.Focus()
-	case advApply:
-		a.Done = true
-		a.Apply = true
-	case advCancel:
-		a.Done = true
-	}
-	return nil
-}
-
-func (a *AdvancedModel) handleInsert() tea.Cmd {
-	switch a.focus {
-	case advPorts:
-		a.inputPort = true
-		a.editingIdx = -1
-		a.input = NewInputModal("Add port", "PUB:TGT[/proto][/mode]",
-			"ENTER apply • ESC cancel", 0)
-		return a.input.Focus()
-	case advMounts:
-		a.inputPort = false
-		a.editingIdx = -1
-		a.input = NewInputModal("Add mount", "type:src:dst[:ro]",
-			"ENTER apply • ESC cancel", 0)
-		return a.input.Focus()
-	}
-	return nil
-}
-
-func (a *AdvancedModel) handleDelete() tea.Cmd {
-	switch a.focus {
-	case advPorts:
-		if len(a.ports) == 0 {
-			return emitStatus("no ports to remove")
-		}
-		a.ports = append(a.ports[:a.portCursor], a.ports[a.portCursor+1:]...)
-		a.portCursor = clampCursor(a.portCursor, len(a.ports))
-	case advMounts:
-		if len(a.mounts) == 0 {
-			return emitStatus("no mounts to remove")
-		}
-		a.mounts = append(a.mounts[:a.mountCursor], a.mounts[a.mountCursor+1:]...)
-		a.mountCursor = clampCursor(a.mountCursor, len(a.mounts))
-	}
-	return nil
-}
-
-func (a *AdvancedModel) applyInput(val string) tea.Cmd {
-	if a.inputPort {
-		p, err := dockerx.ParsePortInput(strings.TrimSpace(val))
-		if err != nil {
-			return emitStatus(err.Error())
-		}
-		if a.editingIdx >= 0 {
-			a.ports[a.editingIdx] = p
-		} else {
-			a.ports = append(a.ports, p)
-		}
-		return nil
-	}
-	m, err := dockerx.ParseMountInput(strings.TrimSpace(val))
-	if err != nil {
-		return emitStatus(err.Error())
-	}
-	if a.editingIdx >= 0 {
-		a.mounts[a.editingIdx] = m
-	} else {
-		a.mounts = append(a.mounts, m)
-	}
-	return nil
-}
-
-// View renders the advanced editor.
-func (a *AdvancedModel) View(st theme.Styles) string {
-	var b strings.Builder
-	b.WriteString(st.Accent.Render("Advanced: "+a.svcName) + "\n\n")
-	b.WriteString(a.mark(advPorts) + "Published ports:\n")
-	if len(a.ports) == 0 && len(a.keptPorts) == 0 {
-		b.WriteString("    " + st.Muted.Render("- none -") + "\n")
-	}
-	for i, p := range a.ports {
-		line := "    " + dockerx.FormatPortInput(p)
-		if a.focus == advPorts && i == a.portCursor {
-			line = st.Selected.Render("  ▸ " + dockerx.FormatPortInput(p))
-		}
-		b.WriteString(line + "\n")
-	}
-	for _, p := range a.keptPorts {
-		b.WriteString("    " + st.Muted.Render(dockerx.FormatPortInput(p)+"  (kept)") + "\n")
-	}
-	b.WriteString("\n" + a.mark(advMounts) + "Mounts:\n")
-	if len(a.mounts) == 0 && len(a.keptMounts) == 0 {
-		b.WriteString("    " + st.Muted.Render("- none -") + "\n")
-	}
-	for i, m := range a.mounts {
-		line := "    " + dockerx.FormatMountInput(m)
-		if a.focus == advMounts && i == a.mountCursor {
-			line = st.Selected.Render("  ▸ " + dockerx.FormatMountInput(m))
-		}
-		b.WriteString(line + "\n")
-	}
-	for _, m := range a.keptMounts {
-		b.WriteString("    " + st.Muted.Render(dockerx.FormatMountInput(m)+"  (kept)") + "\n")
-	}
-	b.WriteString("\n")
-	apply, cancel := "[ Apply ]", "[ Cancel ]"
-	if a.focus == advApply {
-		apply = st.Selected.Render(apply)
-	}
-	if a.focus == advCancel {
-		cancel = st.Selected.Render(cancel)
-	}
-	b.WriteString("  " + apply + "  " + cancel + "\n\n")
-	if a.input != nil {
-		return b.String() + "---\n" + a.input.View(st, 80, 12)
-	}
-	b.WriteString(st.Muted.Render("TAB section • INS/DEL/ENTER edit • ESC back"))
-	return b.String()
-}
-
-func (a *AdvancedModel) mark(f int) string {
-	if a.focus == f {
-		return "▸ "
-	}
-	return "  "
 }

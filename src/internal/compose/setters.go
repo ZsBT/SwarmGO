@@ -20,6 +20,40 @@ func boolNode(v bool) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(v)}
 }
 
+// numFields maps section.key to the YAML scalar type for known numeric
+// and boolean compose fields, so guided writes validate as numbers.
+var numFields = map[string]string{
+	"update_config.parallelism": "int", "rollback_config.parallelism": "int",
+	"restart_policy.max_attempts": "int", "limits.pids": "int",
+	"healthcheck.retries": "int", "oom_score_adj": "int",
+	"update_config.max_failure_ratio": "float", "rollback_config.max_failure_ratio": "float",
+	"healthcheck.disable": "bool",
+}
+
+// typedScalar builds a scalar node with the right YAML type for known
+// numeric/bool fields; anything else (or unparseable values) stays a string.
+func typedScalar(section, key, val string) *yaml.Node {
+	lookup := key
+	if section != "" {
+		lookup = section + "." + key
+	}
+	switch numFields[lookup] {
+	case "int":
+		if _, err := strconv.ParseInt(val, 10, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: val}
+		}
+	case "float":
+		if _, err := strconv.ParseFloat(val, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: val}
+		}
+	case "bool":
+		if val == "true" || val == "false" {
+			return boolNode(val == "true")
+		}
+	}
+	return scalar(val)
+}
+
 // SetImage sets the service image.
 func (f *File) SetImage(svc, image string) error {
 	n, err := f.ServiceNode(svc)
@@ -166,6 +200,80 @@ func (f *File) SetEnv(svc string, env []string) error {
 	return nil
 }
 
+// SetWords writes an entrypoint/command word list; empty removes the key.
+func (f *File) setWords(svc, key string, words []string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	if len(words) == 0 {
+		delMapValue(n, key)
+		return nil
+	}
+	var items []*yaml.Node
+	for _, w := range words {
+		items = append(items, scalar(w))
+	}
+	setMapValue(n, key, seqOf(items...))
+	return nil
+}
+
+// SetEntrypoint replaces the service entrypoint.
+func (f *File) SetEntrypoint(svc string, words []string) error {
+	return f.setWords(svc, "entrypoint", words)
+}
+
+// SetCommand replaces the service command.
+func (f *File) SetCommand(svc string, words []string) error {
+	return f.setWords(svc, "command", words)
+}
+
+// SetOomScoreAdj replaces oom_score_adj; empty removes it.
+func (f *File) SetOomScoreAdj(svc, val string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(val) == "" {
+		delMapValue(n, "oom_score_adj")
+		return nil
+	}
+	setMapValue(n, "oom_score_adj", typedScalar("", "oom_score_adj", strings.TrimSpace(val)))
+	return nil
+}
+
+// SetLabels replaces the service labels, keeping the existing map/list style.
+func (f *File) SetLabels(svc string, labels []string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	if len(labels) == 0 {
+		delMapValue(n, "labels")
+		return nil
+	}
+	existing := mapValue(n, "labels")
+	if existing != nil && existing.Kind == yaml.SequenceNode {
+		var items []*yaml.Node
+		for _, e := range labels {
+			items = append(items, scalar(e))
+		}
+		setMapValue(n, "labels", seqOf(items...))
+		return nil
+	}
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, e := range labels {
+		k, v, ok := strings.Cut(e, "=")
+		if !ok {
+			setMapValue(m, k, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"})
+			continue
+		}
+		setMapValue(m, k, scalar(v))
+	}
+	setMapValue(n, "labels", m)
+	return nil
+}
+
 // SetNetworks replaces the service networks. Map-form entries keep their
 // options for networks that stay attached.
 func (f *File) SetNetworks(svc string, nets []string) error {
@@ -276,6 +384,113 @@ func (f *File) SetConstraints(svc string, constraints []string) error {
 		items = append(items, scalar(c))
 	}
 	setMapValue(place, "constraints", seqOf(items...))
+	return nil
+}
+
+// SetLimits replaces deploy.resources.limits; empty removes it.
+func (f *File) SetLimits(svc string, pairs []string) error {
+	return f.setDeploySection(svc, []string{"resources", "limits"}, pairs)
+}
+
+// SetUpdateConfig replaces deploy.update_config; empty removes it.
+func (f *File) SetUpdateConfig(svc string, pairs []string) error {
+	return f.setDeploySection(svc, []string{"update_config"}, pairs)
+}
+
+// SetRollbackConfig replaces deploy.rollback_config; empty removes it.
+func (f *File) SetRollbackConfig(svc string, pairs []string) error {
+	return f.setDeploySection(svc, []string{"rollback_config"}, pairs)
+}
+
+// SetRestartPolicy replaces deploy.restart_policy; empty removes it.
+func (f *File) SetRestartPolicy(svc string, pairs []string) error {
+	return f.setDeploySection(svc, []string{"restart_policy"}, pairs)
+}
+
+// setDeploySection replaces deploy.<path> with k=v pairs, pruning maps
+// left empty.
+func (f *File) setDeploySection(svc string, path []string, pairs []string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	keys := append([]string{"deploy"}, path...)
+	if len(pairs) == 0 {
+		cur := n
+		var chain []*yaml.Node
+		for _, k := range keys {
+			next := mapValue(cur, k)
+			if next == nil {
+				return nil
+			}
+			chain = append(chain, cur)
+			cur = next
+		}
+		delMapValue(chain[len(chain)-1], keys[len(keys)-1])
+		for i := len(chain) - 2; i >= 0; i-- {
+			if len(chain[i+1].Content) == 0 {
+				delMapValue(chain[i], keys[i])
+			} else {
+				break
+			}
+		}
+		return nil
+	}
+	m := ensureMap(n, "deploy")
+	for _, p := range path {
+		m = ensureMap(m, p)
+	}
+	m.Content = nil
+	section := path[len(path)-1]
+	for _, pair := range pairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		setMapValue(m, k, typedScalar(section, k, v))
+	}
+	return nil
+}
+
+// SetHealthcheck replaces the service healthcheck; empty removes it.
+func (f *File) SetHealthcheck(svc string, pairs []string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	if len(pairs) == 0 {
+		delMapValue(n, "healthcheck")
+		return nil
+	}
+	m := ensureMap(n, "healthcheck")
+	m.Content = nil
+	for _, pair := range pairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		setMapValue(m, k, typedScalar("healthcheck", k, v))
+	}
+	return nil
+}
+
+// SetStopConfig replaces stop_signal/stop_grace_period; empty removes both.
+func (f *File) SetStopConfig(svc string, pairs []string) error {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return err
+	}
+	delMapValue(n, "stop_signal")
+	delMapValue(n, "stop_grace_period")
+	for _, pair := range pairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		setMapValue(n, strings.TrimSpace(k), scalar(strings.TrimSpace(v)))
+	}
 	return nil
 }
 

@@ -422,6 +422,98 @@ func (f *File) GetConstraints(svc string) ([]string, error) {
 	return out, nil
 }
 
+// GetLimits returns the deploy.resources.limits entries as written.
+func (f *File) GetLimits(svc string) (map[string]string, error) {
+	return f.getDeploySection(svc, []string{"resources", "limits"})
+}
+
+// GetUpdateConfig returns the deploy.update_config entries as written.
+func (f *File) GetUpdateConfig(svc string) (map[string]string, error) {
+	return f.getDeploySection(svc, []string{"update_config"})
+}
+
+// GetRollbackConfig returns the deploy.rollback_config entries as written.
+func (f *File) GetRollbackConfig(svc string) (map[string]string, error) {
+	return f.getDeploySection(svc, []string{"rollback_config"})
+}
+
+// GetRestartPolicy returns the deploy.restart_policy entries as written.
+func (f *File) GetRestartPolicy(svc string) (map[string]string, error) {
+	return f.getDeploySection(svc, []string{"restart_policy"})
+}
+
+// getDeploySection reads stringified scalars under deploy.<path>.
+func (f *File) getDeploySection(svc string, path []string) (map[string]string, error) {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return nil, err
+	}
+	m := mapValue(n, "deploy")
+	for _, p := range path {
+		if m == nil {
+			return nil, nil
+		}
+		m = mapValue(m, p)
+	}
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for _, k := range mapKeys(m) {
+		out[k] = scalarOf(mapValue(m, k))
+	}
+	return out, nil
+}
+
+// GetHealthcheck returns the healthcheck entries as written. A sequence
+// test normalizes to scalar form when round-tripped through the setter.
+func (f *File) GetHealthcheck(svc string) (map[string]string, error) {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return nil, err
+	}
+	hc := mapValue(n, "healthcheck")
+	if hc == nil || hc.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for _, k := range mapKeys(hc) {
+		v := mapValue(hc, k)
+		if k == "test" && v != nil && v.Kind == yaml.SequenceNode {
+			var parts []string
+			for _, e := range v.Content {
+				parts = append(parts, scalarOf(e))
+			}
+			switch {
+			case len(parts) == 2 && parts[0] == "CMD-SHELL":
+				out[k] = parts[1]
+			case len(parts) == 1 && parts[0] == "NONE":
+				out[k] = "NONE"
+			default:
+				out[k] = strings.Join(parts, " ")
+			}
+			continue
+		}
+		out[k] = scalarOf(v)
+	}
+	return out, nil
+}
+
+// GetStopConfig returns stop_signal/stop_grace_period as written (present keys only).
+func (f *File) GetStopConfig(svc string) (map[string]string, error) {
+	n, err := f.ServiceNode(svc)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, k := range []string{"stop_signal", "stop_grace_period"} {
+		if s := scalarOf(mapValue(n, k)); s != "" {
+			out[k] = s
+		}
+	}
+	return out, nil
+}
+
 // GetMapOrList parses a labels-style map-or-list section into a map.
 func (f *File) GetMapOrList(svc, key string) (map[string]string, error) {
 	n, err := f.ServiceNode(svc)

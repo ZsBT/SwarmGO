@@ -20,7 +20,7 @@ type networksOpMsg struct {
 	err  error
 }
 
-// NetworksModel is the Networks window: overlay networks and their containers.
+// NetworksModel is the Networks window: overlay networks and their services.
 type NetworksModel struct {
 	docker *dockerx.Client
 	theme  theme.Theme
@@ -164,26 +164,22 @@ func (m *NetworksModel) Update(msg tea.Msg) tea.Cmd {
 	case "end":
 		m.table.Bottom()
 	case "enter":
-		return m.openContainersModal()
+		return m.openServicesModal()
 	case "delete":
 		return m.openDelete()
 	}
 	return nil
 }
 
-func (m *NetworksModel) openContainersModal() tea.Cmd {
+func (m *NetworksModel) openServicesModal() tea.Cmd {
 	if m.table.Cursor < 0 || m.table.Cursor >= len(m.networks) {
 		return emitStatus("no network selected")
 	}
 	n := m.networks[m.table.Cursor]
-	if len(n.Containers) == 0 {
-		return emitStatus("no attached containers")
+	if len(n.Services) == 0 {
+		return emitStatus("no attached services")
 	}
-	options := make([]string, 0, len(n.Containers))
-	for _, e := range n.Containers {
-		options = append(options, e.Name+"  "+e.IPv4)
-	}
-	m.modal = &OptionModal{Title: "Attached to " + n.Name, Options: options}
+	m.modal = &OptionModal{Title: "Attached to " + n.Name, Options: n.Services}
 	return nil
 }
 
@@ -232,5 +228,5 @@ func (m *NetworksModel) View(w, h int) string {
 		return "\n  " + m.st.Muted.Render("no overlay networks found")
 	}
 	return m.st.Accent.Render("Networks") + "\n\n" + m.table.View() + "\n\n" +
-		m.st.Muted.Render("ENTER attached containers • DEL remove")
+		m.st.Muted.Render("ENTER attached services • DEL remove")
 }

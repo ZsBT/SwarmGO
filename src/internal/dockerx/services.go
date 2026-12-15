@@ -13,9 +13,61 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/registry"
 	"github.com/docker/docker/api/types/swarm"
 )
+
+// ingressHint tells how to recreate a missing ingress network by hand.
+const ingressHint = "ingress network missing; recreate it with: docker network create --driver overlay --ingress ingress"
+
+// isIngressMissing reports whether err is the daemon refusing a service
+// with published ports because the ingress network is gone.
+func isIngressMissing(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no ingress network is present")
+}
+
+// ensureIngressNetwork creates the default ingress network. A concurrent
+// creation winning the race counts as success.
+func (c *Client) ensureIngressNetwork(ctx context.Context) error {
+	_, err := c.cli.NetworkCreate(ctx, "ingress", network.CreateOptions{
+		Driver:  "overlay",
+		Scope:   "swarm",
+		Ingress: true,
+	})
+	if err != nil && strings.Contains(err.Error(), "already exists") {
+		return nil
+	}
+	return err
+}
+
+// createService creates a service, recreating a missing ingress network
+// and retrying once before giving up.
+func (c *Client) createService(ctx context.Context, spec swarm.ServiceSpec, auth string) error {
+	_, err := c.cli.ServiceCreate(ctx, spec, swarm.ServiceCreateOptions{EncodedRegistryAuth: auth})
+	if !isIngressMissing(err) {
+		return err
+	}
+	if ierr := c.ensureIngressNetwork(ctx); ierr != nil {
+		return fmt.Errorf("%w (%s)", err, ingressHint)
+	}
+	_, err = c.cli.ServiceCreate(ctx, spec, swarm.ServiceCreateOptions{EncodedRegistryAuth: auth})
+	return err
+}
+
+// updateService updates a service, recreating a missing ingress network
+// and retrying once before giving up.
+func (c *Client) updateService(ctx context.Context, id string, version swarm.Version, spec swarm.ServiceSpec, auth string) error {
+	_, err := c.cli.ServiceUpdate(ctx, id, version, spec, swarm.ServiceUpdateOptions{EncodedRegistryAuth: auth})
+	if !isIngressMissing(err) {
+		return err
+	}
+	if ierr := c.ensureIngressNetwork(ctx); ierr != nil {
+		return fmt.Errorf("%w (%s)", err, ingressHint)
+	}
+	_, err = c.cli.ServiceUpdate(ctx, id, version, spec, swarm.ServiceUpdateOptions{EncodedRegistryAuth: auth})
+	return err
+}
 
 // ServiceInfo is one service in display form.
 type ServiceInfo struct {
@@ -197,10 +249,7 @@ func (c *Client) UpdateService(id, encodedAuth string, mutate func(*swarm.Servic
 	if err := mutate(&spec); err != nil {
 		return err
 	}
-	_, err = c.cli.ServiceUpdate(ctx, id, svc.Version, spec, swarm.ServiceUpdateOptions{
-		EncodedRegistryAuth: encodedAuth,
-	})
-	return err
+	return c.updateService(ctx, id, svc.Version, spec, encodedAuth)
 }
 
 // containerSpecOf returns the container spec or an error for exotic services.
@@ -233,22 +282,6 @@ func (c *Client) SetServiceImage(id, image, encodedAuth string) error {
 			return err
 		}
 		cs.Image = image
-		return nil
-	})
-}
-
-// SetServicePortsMounts replaces published ports and mounts.
-func (c *Client) SetServicePortsMounts(id string, ports []swarm.PortConfig, mounts []mount.Mount) error {
-	return c.UpdateService(id, "", func(spec *swarm.ServiceSpec) error {
-		cs, err := containerSpecOf(spec)
-		if err != nil {
-			return err
-		}
-		if spec.EndpointSpec == nil {
-			spec.EndpointSpec = &swarm.EndpointSpec{}
-		}
-		spec.EndpointSpec.Ports = ports
-		cs.Mounts = mounts
 		return nil
 	})
 }
@@ -383,11 +416,6 @@ func FormatPortInput(p swarm.PortConfig) string {
 	return s
 }
 
-// ManagedPort reports whether a port is editable in Advanced.
-func ManagedPort(p swarm.PortConfig) bool {
-	return p.Name == "" && p.TargetPort != 0
-}
-
 // ParseMountInput parses "type:src:dst[:ro]".
 func ParseMountInput(s string) (mount.Mount, error) {
 	var m mount.Mount
@@ -425,17 +453,4 @@ func FormatMountInput(m mount.Mount) string {
 		s += ":ro"
 	}
 	return s
-}
-
-// ManagedMount reports whether a mount is editable in Advanced.
-func ManagedMount(m mount.Mount) bool {
-	if m.Type != "bind" && m.Type != "volume" {
-		return false
-	}
-	if m.Source == "" || m.Target == "" {
-		return false
-	}
-	return m.BindOptions == nil && m.VolumeOptions == nil &&
-		m.ImageOptions == nil && m.TmpfsOptions == nil &&
-		m.ClusterOptions == nil && m.Consistency == ""
 }

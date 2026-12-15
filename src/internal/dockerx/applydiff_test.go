@@ -130,6 +130,36 @@ func TestPlanMatchesHealthDefaults(t *testing.T) {
 	}
 }
 
+func TestPlanMatchesStopSignal(t *testing.T) {
+	plan := testBasePlan()
+	plan.Spec.TaskTemplate.ContainerSpec.StopSignal = "SIGTERM"
+	if PlanMatchesDaemon(plan, testBaseSpec(), testNetIDs) {
+		t.Fatal("stop signal change reported as unchanged")
+	}
+	daemon := testBaseSpec()
+	daemon.TaskTemplate.ContainerSpec.StopSignal = "SIGTERM"
+	if !PlanMatchesDaemon(plan, daemon, testNetIDs) {
+		t.Fatal("identical stop signal reported as changed")
+	}
+}
+
+func TestPlanMatchesPidsLimit(t *testing.T) {
+	plan := testBasePlan()
+	plan.Spec.TaskTemplate.Resources = &swarm.ResourceRequirements{
+		Limits: &swarm.Limit{Pids: 100},
+	}
+	if PlanMatchesDaemon(plan, testBaseSpec(), testNetIDs) {
+		t.Fatal("pids limit change reported as unchanged")
+	}
+	daemon := testBaseSpec()
+	daemon.TaskTemplate.Resources = &swarm.ResourceRequirements{
+		Limits: &swarm.Limit{Pids: 100},
+	}
+	if !PlanMatchesDaemon(plan, daemon, testNetIDs) {
+		t.Fatal("identical pids limit reported as changed")
+	}
+}
+
 func TestPlanMatchesPlatformsIgnored(t *testing.T) {
 	daemon := testBaseSpec()
 	daemon.TaskTemplate.Placement = &swarm.Placement{
