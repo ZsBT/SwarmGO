@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/docker/docker/api/types/mount"
@@ -53,7 +55,8 @@ const (
 	svcFieldCount
 )
 
-// Row items in left-to-right order: image, replicas, Actions-cell buttons.
+// Row items in TAB order: image, replicas. The K/A/L/V/F actions run via
+// Alt shortcuts only.
 const (
 	actImage = iota
 	actReplicas
@@ -64,6 +67,9 @@ const (
 	actFollow
 	actCount
 )
+
+// actCellCount is the TAB-reachable row items (image, replicas).
+const actCellCount = actReplicas + 1
 
 // ServicesModel is the Services window.
 type ServicesModel struct {
@@ -86,6 +92,10 @@ type ServicesModel struct {
 	advanced      *AdvancedModel
 	logViewer     *LogViewer
 	replicasInput *InputModal
+	search        textinput.Model
+	searchOpen    bool
+	searchQuery   string
+	visible       []dockerx.ServiceInfo
 }
 
 // NewServicesModel creates the Services window.
@@ -95,7 +105,7 @@ func NewServicesModel(th theme.Theme) *ServicesModel {
 	m.table = Table{
 		Columns: []Column{
 			{"NAME", 0}, {"IMAGE", 0}, {"SHA", 0},
-			{"REPLICAS", 0},
+			{"REPLICAS", 0}, {"NODES", 0},
 		},
 		Height:        10,
 		HeaderStyle:   m.st.Accent,
@@ -113,6 +123,10 @@ func NewServicesModel(th theme.Theme) *ServicesModel {
 		}
 		return lipgloss.Style{}, false
 	}
+	m.search = textinput.New()
+	m.search.Placeholder = "filter…"
+	m.search.CharLimit = 64
+	m.search.Width = 24
 	m.refreshRows()
 	return m
 }
@@ -172,7 +186,7 @@ func (m *ServicesModel) SetSize(h int) {
 // ModalOpen reports whether a modal or sub-mode captures keys.
 func (m *ServicesModel) ModalOpen() bool {
 	return m.advanced != nil || m.logViewer != nil || m.imageInput != nil || m.replicasInput != nil ||
-		m.tasksModal != nil || m.confirmModal != nil
+		m.tasksModal != nil || m.confirmModal != nil || m.searchOpen
 }
 
 // Load fetches the service list.
@@ -189,27 +203,49 @@ func (m *ServicesModel) Load() tea.Cmd {
 }
 
 func (m *ServicesModel) refreshRows() {
-	rows := make([]Row, 0, len(m.services))
+	m.visible = m.visible[:0]
+	q := strings.ToLower(m.searchQuery)
 	for _, s := range m.services {
+		if q != "" &&
+			!strings.Contains(strings.ToLower(s.Name), q) &&
+			!strings.Contains(strings.ToLower(s.Image), q) &&
+			!strings.Contains(strings.ToLower(s.Nodes), q) {
+			continue
+		}
+		m.visible = append(m.visible, s)
+	}
+	rows := make([]Row, 0, len(m.visible))
+	for _, s := range m.visible {
 		replicas := fmt.Sprintf("%d/%d", s.Actual, s.Expected)
 		if s.Global {
 			replicas = "glob"
 		}
+		style := m.st.Base
+		if s.Actual < 0 || uint64(s.Actual) != s.Expected {
+			style = lipgloss.NewStyle().Foreground(theme.StatusDown)
+		}
 		rows = append(rows, Row{
 			Cells: []string{
-				s.Name, s.Image, s.Digest, replicas,
+				s.Name, s.Image, s.Digest, replicas, s.Nodes,
 			},
-			Style: m.st.Base,
+			Style: style,
 		})
 	}
 	m.table.SetRows(rows)
 }
 
 func (m *ServicesModel) selected() (dockerx.ServiceInfo, bool) {
-	if m.table.Cursor < 0 || m.table.Cursor >= len(m.services) {
+	if m.table.Cursor < 0 || m.table.Cursor >= len(m.visible) {
 		return dockerx.ServiceInfo{}, false
 	}
-	return m.services[m.table.Cursor], true
+	return m.visible[m.table.Cursor], true
+}
+
+// openSearch shows the filter box next to the title.
+func (m *ServicesModel) openSearch() tea.Cmd {
+	m.searchOpen = true
+	m.search.SetValue(m.searchQuery)
+	return m.search.Focus()
 }
 
 // Update handles messages for the Services window.
@@ -306,6 +342,33 @@ func (m *ServicesModel) Update(msg tea.Msg) tea.Cmd {
 		}
 		return cmd
 	}
+	if m.searchOpen {
+		if key, isKey := msg.(tea.KeyMsg); isKey {
+			switch strings.ToLower(key.String()) {
+			case "esc":
+				m.searchOpen = false
+				m.searchQuery = ""
+				m.search.SetValue("")
+				m.search.Blur()
+				m.refreshRows()
+				return nil
+			case "enter":
+				m.searchOpen = false
+				m.search.Blur()
+				m.refreshRows()
+				return nil
+			}
+		}
+		updated, cmd := m.search.Update(msg)
+		m.search = updated
+		if utf8.RuneCountInString(m.search.Value()) >= 3 {
+			m.searchQuery = m.search.Value()
+		} else {
+			m.searchQuery = ""
+		}
+		m.refreshRows()
+		return cmd
+	}
 
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
@@ -354,6 +417,8 @@ func (m *ServicesModel) handleTableKey(key string) tea.Cmd {
 		m.table.Bottom()
 	case "enter":
 		return m.runAction(actTasks)
+	case "/":
+		return m.openSearch()
 	case "+", "=":
 		return m.scale(1)
 	case "-":
@@ -365,9 +430,9 @@ func (m *ServicesModel) handleTableKey(key string) tea.Cmd {
 func (m *ServicesModel) handleActionKey(key string) tea.Cmd {
 	switch key {
 	case "left", "h":
-		m.actionCursor = (m.actionCursor - 1 + actCount) % actCount
+		m.actionCursor = (m.actionCursor - 1 + actCellCount) % actCellCount
 	case "right", "l":
-		m.actionCursor = (m.actionCursor + 1) % actCount
+		m.actionCursor = (m.actionCursor + 1) % actCellCount
 	case "up", "k":
 		m.table.Move(-1)
 	case "down", "j":
@@ -382,6 +447,8 @@ func (m *ServicesModel) handleActionKey(key string) tea.Cmd {
 		m.table.Bottom()
 	case "enter":
 		return m.runAction(m.actionCursor)
+	case "/":
+		return m.openSearch()
 	}
 	return nil
 }
@@ -735,70 +802,18 @@ func (m *ServicesModel) View(w, h int) string {
 	if m.filter != "" {
 		title += " (" + m.filter + ")"
 	}
-	return m.st.Accent.Render(title) + "\n\n" + m.tableWithActions() + "\n\n" +
-		m.st.Muted.Render("ENTER tasks • Alt+I image • Alt+K/A/L/V/F actions • ↑/↓ rows")
-}
-
-// tableWithActions renders the table with per-row action buttons appended,
-// followed by the nodes column.
-func (m *ServicesModel) tableWithActions() string {
-	lines := strings.Split(m.table.View(), "\n")
-	if len(lines) == 0 {
-		return ""
+	head := m.st.Accent.Render(title)
+	if m.searchOpen {
+		head += "  " + m.search.View()
+	} else if m.searchQuery != "" {
+		head += "  " + m.st.Muted.Render("[filter: "+m.searchQuery+"]")
 	}
-	btnW := actionsPlainWidth()
-	var b strings.Builder
-	b.WriteString(lines[0] + "  " + m.st.Accent.Render(Fit("ACTIONS", btnW)) + "  " +
-		m.st.Accent.Render("NODES") + "\n")
-	for i := 1; i < len(lines); i++ {
-		if lines[i] == "" {
-			continue
-		}
-		row := m.table.Offset + i - 1
-		nodes := ""
-		if row >= 0 && row < len(m.services) {
-			nodes = m.services[row].Nodes
-		}
-		b.WriteString(lines[i] + "  " + m.actionButtons(row) + "  " + nodes + "\n")
+	body := m.table.View()
+	if len(m.visible) == 0 {
+		body += m.st.Muted.Render("no matches for \""+m.searchQuery+"\"") + "\n"
 	}
-	return b.String()
-}
-
-// actionsPlainWidth is the visual width of the button row; every row renders
-// the same labels, so nodes appended after align without padding.
-func actionsPlainWidth() int {
-	w := 0
-	for i, a := range ServiceActions {
-		if i > 0 {
-			w++
-		}
-		w += len([]rune(a.Label))
-	}
-	return w
-}
-
-// actionButtons renders the action buttons of one row.
-func (m *ServicesModel) actionButtons(row int) string {
-	labels := make([]string, 0, len(ServiceActions))
-	cursorRow := row == m.table.Cursor
-	accentOnCursor := lipgloss.NewStyle().Background(m.theme.SelectedBG).Foreground(m.theme.Accent).Bold(true)
-	for j, a := range ServiceActions {
-		var rendered string
-		switch {
-		case cursorRow && m.focus == svcActions && j == m.actionCursor-actTasks:
-			rendered = m.st.Selected.Render(a.Label)
-		case cursorRow:
-			rendered = RenderBracketLabel(a.Label, cursorRowStyle(m.theme), accentOnCursor)
-		default:
-			rendered = m.st.Muted.Render(a.Label)
-		}
-		labels = append(labels, rendered)
-	}
-	return strings.Join(labels, " ")
-}
-
-func cursorRowStyle(th theme.Theme) lipgloss.Style {
-	return lipgloss.NewStyle().Background(th.SelectedBG).Foreground(th.Text)
+	return head + "\n\n" + body + "\n" +
+		m.st.Muted.Render("ENTER tasks • Alt+I Image • Alt-K Tasks • Alt-A Update • Alt-L Delete • Alt-V Advanced • Alt-F Follow • / search")
 }
 
 // focusedCellStyle highlights the selected image/replicas cell.

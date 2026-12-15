@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"swarmgo/internal/dockerx"
 	"swarmgo/internal/theme"
 )
@@ -20,25 +21,19 @@ func testServicesModel() *ServicesModel {
 	return m
 }
 
-func TestRowActionsRendered(t *testing.T) {
+func TestServicesColumnsNoActions(t *testing.T) {
 	m := testServicesModel()
 	out := m.View(200, 20)
-	for _, label := range []string{"TAS[K]S", "UPD[A]TE", "DE[L]ETE", "AD[V]ANCED"} {
-		if !strings.Contains(out, label) {
-			t.Errorf("view misses %s", label)
+	if strings.Contains(out, "ACTIONS") || strings.Contains(out, "TAS[K]S") {
+		t.Error("action buttons still rendered")
+	}
+	for _, h := range []string{"NAME", "IMAGE", "SHA", "REPLICAS", "NODES"} {
+		if !strings.Contains(out, h) {
+			t.Errorf("header misses %s", h)
 		}
 	}
-	if got := strings.Count(out, "TAS[K]S"); got != 2 {
-		t.Errorf("want per-row buttons, got %d", got)
-	}
-}
-
-func TestRowActionsFocus(t *testing.T) {
-	m := testServicesModel()
-	m.SetFocus(svcActions)
-	out := m.View(200, 20)
-	if got := strings.Count(out, "AD[V]ANCED"); got != 2 {
-		t.Errorf("want per-row buttons, got %d", got)
+	if !strings.Contains(out, "Alt-K Tasks") {
+		t.Error("footer misses per-action shortcuts")
 	}
 }
 
@@ -82,10 +77,13 @@ func TestActionsRowNav(t *testing.T) {
 	if m.actionCursor != 1 {
 		t.Fatalf("right: action = %d", m.actionCursor)
 	}
-	m.actionCursor = actCount - 1
 	m.handleActionKey("right")
 	if m.actionCursor != 0 {
 		t.Fatalf("wrap: action = %d", m.actionCursor)
+	}
+	m.handleActionKey("left")
+	if m.actionCursor != 1 {
+		t.Fatalf("wrap back: action = %d", m.actionCursor)
 	}
 }
 
@@ -124,20 +122,69 @@ func TestGlobalReplicasGlob(t *testing.T) {
 	}
 }
 
-func TestNodesColumnLast(t *testing.T) {
+func TestServiceSearchFilter(t *testing.T) {
 	m := testServicesModel()
-	out := m.View(200, 20)
-	ia, in := strings.Index(out, "ACTIONS"), strings.Index(out, "NODES")
-	if ia < 0 || in < 0 || in < ia {
-		t.Fatalf("header order wrong: ACTIONS at %d, NODES at %d", ia, in)
+	m.searchQuery = "post"
+	m.refreshRows()
+	if len(m.visible) != 1 || m.visible[0].Name != "demo_db" {
+		t.Fatalf("image search: %+v", m.visible)
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if !strings.Contains(line, "demo_web") {
-			continue
-		}
-		ib, in := strings.Index(line, "[F]OLLOW"), strings.Index(line, "n1")
-		if ib < 0 || in < 0 || in < ib {
-			t.Fatalf("nodes not after buttons: %q", line)
-		}
+	m.searchQuery = "N1"
+	m.refreshRows()
+	if len(m.visible) != 1 || m.visible[0].Name != "demo_web" {
+		t.Fatalf("nodes search: %+v", m.visible)
+	}
+	m.searchQuery = "DEMO"
+	m.refreshRows()
+	if len(m.visible) != 2 {
+		t.Fatalf("name search: %+v", m.visible)
+	}
+	svc, ok := m.selected()
+	if !ok || svc.Name != "demo_web" {
+		t.Fatalf("selected = %+v %v", svc, ok)
+	}
+}
+
+func TestServiceSearchKeys(t *testing.T) {
+	m := testServicesModel()
+	m.openSearch()
+	if !m.searchOpen {
+		t.Fatal("search did not open")
+	}
+	for _, r := range []rune{'p', 'o'} {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if m.searchQuery != "" || len(m.visible) != 2 {
+		t.Fatalf("2 chars filtered: %q", m.searchQuery)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if m.searchQuery != "pos" || len(m.visible) != 1 {
+		t.Fatalf("query = %q visible = %d", m.searchQuery, len(m.visible))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.searchOpen || m.searchQuery != "pos" {
+		t.Fatal("enter should keep the filter and close the box")
+	}
+	if out := m.View(200, 20); !strings.Contains(out, "[filter: pos]") {
+		t.Error("active filter not shown")
+	}
+	m.openSearch()
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.searchOpen || m.searchQuery != "" || len(m.visible) != 2 {
+		t.Fatal("esc did not clear search")
+	}
+}
+
+func TestServiceMismatchRed(t *testing.T) {
+	m := testServicesModel()
+	m.services = append(m.services, dockerx.ServiceInfo{
+		Name: "demo_bad", Image: "x", Digest: "-", Actual: 1, Expected: 3, Nodes: "n1", Scalable: true,
+	})
+	m.refreshRows()
+	if fg := m.table.Rows[0].Style.GetForeground(); fg == theme.StatusDown {
+		t.Error("converged service styled red")
+	}
+	if fg := m.table.Rows[2].Style.GetForeground(); fg != theme.StatusDown {
+		t.Errorf("mismatched fg = %v", fg)
 	}
 }

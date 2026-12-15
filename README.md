@@ -67,7 +67,8 @@ On the main window (dashboard):
 - Delete key removes the selected network (with confirm)
 
 #### Services window
-- table-like layout, displaying: service name, image, sha, replicas, actions, nodes; all table columns size to fit their contents
+- table-like layout, displaying: service name, image, sha, replicas, nodes; all table columns size to fit their contents; a service line is red while actual and expected replica counts differ
+- `/` opens a search box next to the title; from 3 characters the list filters on name, image, and nodes (ENTER keeps the filter, ESC clears it)
 - replicas show the actual and expected count (e.g. 2/4). plus/minus keys increase/decrease the expected count by 1, applies immediately, except when global. ENTER on the replicas cell opens a count input. Scaling updates the service directly and writes back to the file, with no stack deploy. Global services show `glob` instead of a count.
 - image cell shows the image without the SHA. Alt+I (or ENTER on the image item) opens a dialog where the user types the new image; confirming updates the service
 - sha cell contains the first 8 characters of the SHA of image
@@ -79,8 +80,8 @@ On the main window (dashboard):
 - Delete
 - Advanced: change published ports and mounts
 - FOLLOW: continuous log view like `docker service logs --tail=1000 -f` (↑/↓ scroll, END follows, ESC closes)
-- TAB reaches the row items in order: image, replicas, then the Actions-cell buttons TAS[K]S UPD[A]TE DE[L]ETE AD[V]ANCED [F]OLLOW (←/→ to choose, ENTER to run); rows still move with ↑/↓ while there; ENTER on a row opens Tasks
-- Action shortcuts apply to the selected service: TAS[K]S, UPD[A]TE, DE[L]ETE, AD[V]ANCED, [F]OLLOW; Alt+I edits the image
+- TAB reaches the row items image and replicas (←/→ to choose, ENTER to edit); rows still move with ↑/↓ while there; ENTER on a row opens Tasks
+- Actions run via shortcuts on the selected service: Alt-K Tasks, Alt-A Update, Alt-L Delete, Alt-V Advanced, Alt-F Follow; Alt+I edits the image (no per-row buttons)
 
 Rollback is deferred for now.
 
@@ -115,6 +116,7 @@ All Alt shortcuts are unique app-wide — menu: O T E N R C G; stack actions: S 
 - Docker build: `docker build -t swarmgo-builder .` once, then `docker run --rm -v "$PWD/src:/src" -v "$PWD/dist:/dist" swarmgo-builder` (runs gofmt, vet, test, then writes `dist/swarmgo`; pass `build`, `test`, or `vet` for one step; `-e GOOS=windows` builds `swarmgo.exe`)
 - Run: `./dist/swarmgo` (needs `/var/run/docker.sock`; without Docker it shows an error state but stays usable for Settings defaults)
 - Version: `./dist/swarmgo --version`
+- Import docker logins: `./dist/swarmgo --import-docker-auths` (merges the `auths` section of `~/.docker/config.json` into Settings → Repositories; `--docker-config <path>` overrides the file)
 - Tests: `cd src && go test ./...`
 - Release: push a tag like `v0.1.25` (must match `src/version.go`) and the release workflow builds linux/amd64 and attaches it to a GitHub release
 

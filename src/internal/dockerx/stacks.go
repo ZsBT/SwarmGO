@@ -199,9 +199,10 @@ func (c *Client) ApplyPlan(plan *compose.Plan, authFor func(image string) string
 			continue
 		}
 		_, err := c.cli.NetworkCreate(ctx, n.Name, network.CreateOptions{
-			Driver: "overlay",
-			Scope:  "swarm",
-			Labels: map[string]string{StackNamespaceLabel: plan.Stack},
+			Driver:     "overlay",
+			Scope:      "swarm",
+			Attachable: true,
+			Labels:     map[string]string{StackNamespaceLabel: plan.Stack},
 		})
 		if err != nil && !strings.Contains(err.Error(), "already exists") {
 			return res, fmt.Errorf("network %s: %w", n.Name, err)
