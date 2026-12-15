@@ -2,15 +2,18 @@ package dockerx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/api/types/registry"
 	"github.com/docker/docker/api/types/swarm"
 )
 
@@ -264,12 +267,38 @@ func (c *Client) ServiceLogStream(ctx context.Context, id string, tail int) (io.
 	})
 }
 
-// LatestDigest returns the registry digest (sha256:...) of an image tag.
+// digestCheckTimeout is the generous bound for interactive update checks;
+// registry lookups through the daemon can be slow.
+const digestCheckTimeout = 60 * time.Second
+
+// distAPI is the distribution lookup subset used for digest resolution.
+type distAPI interface {
+	DistributionInspect(ctx context.Context, image, encodedAuth string) (registry.DistributionInspect, error)
+}
+
+// LatestDigest returns the registry digest (sha256:...) of an image tag,
+// failing fast on the default client timeout (used by deploy restore).
 func (c *Client) LatestDigest(image, encodedAuth string) (string, error) {
 	ctx, cancel := c.ctx()
 	defer cancel()
-	inspect, err := c.cli.DistributionInspect(ctx, image, encodedAuth)
+	return resolveDigest(ctx, c.cli, image, encodedAuth, 10*time.Second)
+}
+
+// LatestDigestCheck resolves like LatestDigest but waits longer, for the
+// interactive update check.
+func (c *Client) LatestDigestCheck(image, encodedAuth string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), digestCheckTimeout)
+	defer cancel()
+	return resolveDigest(ctx, c.cli, image, encodedAuth, digestCheckTimeout)
+}
+
+// resolveDigest runs the lookup, translating timeouts into a hinted error.
+func resolveDigest(ctx context.Context, api distAPI, image, encodedAuth string, timeout time.Duration) (string, error) {
+	inspect, err := api.DistributionInspect(ctx, image, encodedAuth)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", fmt.Errorf("registry lookup for %q timed out after %s (daemon cannot reach the registry or is slow): %w", image, timeout, err)
+		}
 		return "", err
 	}
 	return inspect.Descriptor.Digest.String(), nil

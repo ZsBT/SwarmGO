@@ -14,7 +14,7 @@ import (
 )
 
 // logTailLines is the history shown when the viewer opens.
-const logTailLines = 1000
+const logTailLines = 100
 
 // maxLogLines caps the viewer ring buffer.
 const maxLogLines = 5000

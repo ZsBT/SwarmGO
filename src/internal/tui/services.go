@@ -634,7 +634,7 @@ func (m *ServicesModel) pinToLatest(svc dockerx.ServiceInfo) tea.Cmd {
 	image := dockerx.DisplayImage(svc.FullImage)
 	auth := m.authFor(svc.FullImage)
 	return func() tea.Msg {
-		digest, err := m.docker.LatestDigest(image, auth)
+		digest, err := m.docker.LatestDigestCheck(image, auth)
 		if err != nil {
 			return serviceOpMsg{what: "update check", err: err}
 		}
