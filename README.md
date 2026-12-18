@@ -11,8 +11,6 @@ A GO TUI that uses `/var/run/docker.sock` to manage docker swarm:
 - secrets
 - configs
 
-Containers and volumes are out of scope for now.
-
 Tools: Go + Moby SDK + Bubble Tea
 
 The application source is kept in `src/`
