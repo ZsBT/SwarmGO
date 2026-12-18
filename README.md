@@ -1,5 +1,3 @@
-[![Docker Image](https://github.com/ZsBT/SwarmGO/actions/workflows/docker-build-push.yml/badge.svg)](https://github.com/ZsBT/SwarmGO/actions/workflows/docker-build-push.yml)
-
 # Docker Swarm TUI: Project Guide
 
 ## Project Overview
