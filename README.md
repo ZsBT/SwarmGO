@@ -80,7 +80,7 @@ On the main window (dashboard):
 - Update: check the latest SHA of the image tag then pin the service to it, making sure it will be pulled; applies to the selected service only, with no stack deploy and no file write-back
 - Delete
 - Advanced: change published ports and mounts
-- FOLLOW: continuous log view like `docker service logs --tail=100 -f` (↑/↓ scroll, END follows, ESC closes)
+- FOLLOW: continuous log view like `docker service logs --tail=100 -f` (long lines wrap instead of cropping; ↑/↓ scroll, END follows, ESC closes)
 - TAB reaches the row items image and replicas (←/→ to choose, ENTER to edit); rows still move with ↑/↓ while there; ENTER on a row opens Tasks
 - Actions run via shortcuts on the selected service: Alt-K Tasks, Alt-U Update, Alt-L Delete, Alt-F Follow; Alt+I edits the image (no per-row buttons)
 
@@ -88,14 +88,14 @@ Rollback is deferred for now.
 
 #### Stack window
 - table-like layout. all available stacks listed: green if all services created, yellow if at least one service missing, red if all services missing. displays the actual and expected number of services (e.g. 10/12)
-- [S]TART stack (Alt+S): the user picks a stack (which is a yaml) file to deploy
+- [S]TART stack (Alt+S): deploy the selected stack (a yaml file) after the deploy confirmation
 - STO[P] stack (Alt+P): removes all of its services
 - E[D]IT stack (Alt+D): manual edit, call default external editor (or defined by env var EDITOR), then confirm to deploy after validation
-- Guided edit (Alt+Z): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; fields cover entrypoint, command, OOM score (-1000…1000) and container labels besides image/replicas/mode; sections cover Limits (cpu/mem/pids), Update/Rollback policy (parallelism, order, ...), Restart policy, Healthcheck and Stop (signal, grace period) as validated KEY=value rows; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service, INSERT on constraints offers node roles, hostnames, IDs, platforms and full node/engine label `key==value` pairs plus a custom-constraint item, and INSERT on Limits/Update/Rollback/Restart/Health/Stop offers the known keys with value hints, listing each fixed value (failure_action, order, ...) as its own immediately-inserted choice (rollback failure_action is pause|continue per the CLI reference); ↑/↓ or k/j move between fields and rows, TAB jumps to the save/cancel row and back; emptied lists are removed from the file instead of left as `[]`
+- Guided edit (Alt+Z): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; fields cover entrypoint, command, OOM score (-1000…1000) and container labels besides image/replicas/mode; sections cover Limits (cpu/mem/pids), Update/Rollback policy (parallelism, order, ...), Restart policy, Healthcheck and Stop (signal, grace period) as validated KEY=value rows; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service, INSERT on constraints offers node roles, hostnames, IDs, platforms and full node/engine label `key==value` pairs plus a custom-constraint item, and INSERT on Limits/Update/Rollback/Restart/Health/Stop offers the known keys with value hints, listing each fixed value (failure_action, order, ...) as its own immediately-inserted choice (rollback failure_action is pause|continue per the CLI reference); ↑/↓ or k/j move between fields and rows, TAB jumps to the save/cancel row and back; saving asks whether to deploy the stack now or only write the file; emptied lists are removed from the file instead of left as `[]`
 - Bulk update (Alt+U): check every service in the stack for a newer image digest, confirm, and pin the outdated ones (direct updates, no stack deploy)
 - ENTER: redirects to Services window, with its table filtered to this stack
 - Deploy builds swarm specs from compose (services, networks, file-based secrets/configs); unsupported keys are listed as warnings, prune candidates are shown before confirming; services already matching the daemon are skipped (marked `=` in the plan) so untouched services never roll; updates carry the running image digest so a tag-only file never unpins services; tag-only images missing a daemon digest are resolved from the registry and pinned (lookup failures warn and deploy unpinned)
-- Every in-app YAML write (Services edits, Secrets/Configs versioning, guided edits) triggers a full stack deploy automatically; these auto-deploys never prune, only explicit Alt+S does
+- Services edits and Secrets/Configs versioning trigger a full stack deploy automatically; guided edits ask first (Save only or Deploy); these auto-deploys never prune, only explicit Alt+S does
 
 Alt shortcuts are unique per window and never collide with the menu — menu: O T E N R C G; stack actions: S P D Z U; service actions: K U L F; service image: I; node actions: M W; Q quits. U updates in both windows: the selected service in Services, the whole stack in Stacks.
 

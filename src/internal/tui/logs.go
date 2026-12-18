@@ -30,9 +30,10 @@ type logChunk struct {
 type LogViewer struct {
 	svcName string
 	lines   []string
-	offset  int // lines hidden below the viewport (0 = live tail)
+	offset  int // wrapped rows hidden below the viewport (0 = live tail)
 	follow  bool
 	height  int
+	width   int
 	err     error
 	done    bool
 	ch      <-chan logChunk
@@ -173,7 +174,11 @@ func (v *LogViewer) pushLines(batch []string) {
 		v.lines = append([]string{}, v.lines[len(v.lines)-maxLogLines:]...)
 	}
 	if !v.follow {
-		v.offset += len(batch)
+		rows := 0
+		for _, line := range batch {
+			rows += len(wrapLine(line, v.wrapWidth()))
+		}
+		v.offset += rows
 	}
 	v.clampOffset()
 }
@@ -187,7 +192,7 @@ func (v *LogViewer) scroll(up int) {
 
 // scrollToTop jumps to the oldest line.
 func (v *LogViewer) scrollToTop() {
-	v.offset = max(len(v.lines)-v.height, 0)
+	v.offset = max(len(v.wrapped())-v.height, 0)
 	v.follow = false
 }
 
@@ -201,28 +206,89 @@ func (v *LogViewer) clampOffset() {
 	if v.offset < 0 {
 		v.offset = 0
 	}
-	if maxOff := len(v.lines) - v.height; v.offset > maxOff {
+	if maxOff := len(v.wrapped()) - v.height; v.offset > maxOff {
 		v.offset = max(maxOff, 0)
 	}
 }
 
-// visible returns the viewport lines.
+// wrapWidth returns the effective wrap column.
+func (v *LogViewer) wrapWidth() int {
+	if v.width > 0 {
+		return v.width
+	}
+	return 80
+}
+
+// wrapped returns all lines wrapped to the view width.
+func (v *LogViewer) wrapped() []string {
+	out := make([]string, 0, len(v.lines))
+	for _, line := range v.lines {
+		out = append(out, wrapLine(line, v.wrapWidth())...)
+	}
+	return out
+}
+
+// wrapLine wraps one log line to width runes, breaking at spaces when
+// possible and hard-breaking words longer than the width.
+func wrapLine(s string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	runes := []rune(s)
+	if len(runes) <= width {
+		return []string{s}
+	}
+	var out []string
+	start := 0
+	for start < len(runes) {
+		if len(runes)-start <= width {
+			out = append(out, string(runes[start:]))
+			break
+		}
+		end := start + width
+		br := -1
+		for i := end; i > start; i-- {
+			if runes[i] == ' ' || runes[i] == '\t' {
+				br = i
+				break
+			}
+		}
+		if br <= start {
+			out = append(out, string(runes[start:end]))
+			start = end
+			continue
+		}
+		out = append(out, string(runes[start:br]))
+		start = br + 1
+		for start < len(runes) && (runes[start] == ' ' || runes[start] == '\t') {
+			start++
+		}
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
+}
+
+// visible returns the viewport rows (wrapped).
 func (v *LogViewer) visible() []string {
+	rows := v.wrapped()
 	h := max(v.height, 1)
-	end := len(v.lines) - v.offset
+	end := len(rows) - v.offset
 	if end < 0 {
 		end = 0
 	}
-	if end > len(v.lines) {
-		end = len(v.lines)
+	if end > len(rows) {
+		end = len(rows)
 	}
 	start := max(end-h, 0)
-	return v.lines[start:end]
+	return rows[start:end]
 }
 
 // View renders the viewer in a w*h area.
 func (v *LogViewer) View(st theme.Styles, w, h int) string {
 	v.height = max(h-2, 1)
+	v.width = max(w-2, 1)
 	var b strings.Builder
 	title := "Logs of " + v.svcName + "  (" + itoa(uint64(len(v.lines))) + " lines)"
 	b.WriteString(st.Accent.Render(title) + "\n\n")
@@ -235,7 +301,7 @@ func (v *LogViewer) View(st theme.Styles, w, h int) string {
 		return b.String()
 	}
 	for _, line := range v.visible() {
-		b.WriteString(trunc(line, max(w-2, 10)) + "\n")
+		b.WriteString(line + "\n")
 	}
 	var status string
 	switch {

@@ -37,6 +37,13 @@ type stackDeployedMsg struct {
 	err      error
 }
 
+// guidedSavedMsg reports a guided edit saved to file without deploying.
+type guidedSavedMsg struct {
+	stack string
+	svc   string
+	err   error
+}
+
 // stackRemovedMsg reports a stack stop.
 type stackRemovedMsg struct {
 	names []string
@@ -88,6 +95,7 @@ const (
 	confirmDeploy
 	confirmStop
 	confirmBulk
+	confirmGuided
 )
 
 // StacksModel is the Stack window.
@@ -102,7 +110,6 @@ type StacksModel struct {
 	stacksDir  string
 	registries []settings.RegistryAuth
 
-	picker    *OptionModal
 	svcPicker *OptionModal
 	confirm   *OptionModal
 	info      *OptionModal
@@ -113,6 +120,7 @@ type StacksModel struct {
 	pendingPrune  []string
 	pendingStack  string
 	pendingBulk   *bulkPending
+	pendingGuided *GuidedModel
 }
 
 // NewStacksModel creates the Stack window.
@@ -164,7 +172,7 @@ func (m *StacksModel) SetRegistries(regs []settings.RegistryAuth) {
 
 // ModalOpen reports whether a modal or sub-mode captures keys.
 func (m *StacksModel) ModalOpen() bool {
-	return m.picker != nil || m.svcPicker != nil || m.confirm != nil || m.info != nil || m.guided != nil
+	return m.svcPicker != nil || m.confirm != nil || m.info != nil || m.guided != nil
 }
 
 // Load fetches the stack list (files only when docker is unreachable).
@@ -279,6 +287,11 @@ func (m *StacksModel) Update(msg tea.Msg) tea.Cmd {
 		return emitStatus(status + " ✓")
 	case editorDoneMsg:
 		return m.afterEdit(msg)
+	case guidedSavedMsg:
+		if msg.err != nil {
+			return emitStatus("guided save: " + msg.err.Error())
+		}
+		return tea.Batch(m.Load(), emitStatus(fmt.Sprintf("saved %s/%s (not deployed) ✓", msg.stack, msg.svc)))
 	case guidedLoadedMsg:
 		if msg.err != nil {
 			return emitStatus("guided edit: " + msg.err.Error())
@@ -293,7 +306,7 @@ func (m *StacksModel) Update(msg tea.Msg) tea.Cmd {
 			g := m.guided
 			m.guided = nil
 			if g.Apply {
-				return m.applyGuided(g)
+				return m.askGuidedDeploy(g)
 			}
 		}
 		return cmd
@@ -309,16 +322,6 @@ func (m *StacksModel) Update(msg tea.Msg) tea.Cmd {
 }
 
 func (m *StacksModel) handleKey(key string) tea.Cmd {
-	if m.picker != nil {
-		idx, done := m.picker.Handle(key)
-		if done {
-			m.picker = nil
-			if idx >= 0 && idx < len(m.stacks) {
-				return m.startStack(m.stacks[idx].Name)
-			}
-		}
-		return nil
-	}
 	if m.svcPicker != nil {
 		idx, done := m.svcPicker.Handle(key)
 		if done {
@@ -344,6 +347,17 @@ func (m *StacksModel) handleKey(key string) tea.Cmd {
 			action := m.confirmAction
 			m.confirm = nil
 			m.confirmAction = confirmNone
+			if action == confirmGuided {
+				g := m.pendingGuided
+				m.pendingGuided = nil
+				if g == nil {
+					return nil
+				}
+				if idx == 1 && m.docker != nil {
+					return m.applyGuided(g)
+				}
+				return m.saveGuided(g)
+			}
 			if idx == 1 {
 				switch action {
 				case confirmDeploy:
@@ -386,16 +400,7 @@ func (m *StacksModel) handleAlt(r rune) tea.Cmd {
 	}
 	switch r {
 	case 's':
-		if len(m.stacks) == 0 {
-			return emitStatus("no stacks to start")
-		}
-		options := make([]string, 0, len(m.stacks))
-		for _, st := range m.stacks {
-			options = append(options, st.Name)
-		}
-		m.picker = &OptionModal{Title: "Start stack", Options: options}
-		m.picker.Cursor = m.table.Cursor
-		return nil
+		return m.startStack(s.Name)
 	case 'p':
 		if m.docker == nil {
 			return emitStatus("cannot stop: " + errNoDocker.Error())
@@ -646,6 +651,28 @@ func sortedKeys(m map[string]string) []string {
 	return out
 }
 
+// askGuidedDeploy asks whether to deploy after a guided edit.
+// The edit is written to the compose file either way.
+func (m *StacksModel) askGuidedDeploy(g *GuidedModel) tea.Cmd {
+	m.pendingGuided = g
+	m.confirmAction = confirmGuided
+	m.confirm = &OptionModal{
+		Title:   fmt.Sprintf("Deploy stack %s now? (guided edit of %s)", g.Stack(), g.Service()),
+		Options: []string{"Save only", "Deploy"},
+	}
+	return nil
+}
+
+// saveGuided writes a guided edit to the compose file without deploying.
+func (m *StacksModel) saveGuided(g *GuidedModel) tea.Cmd {
+	return func() tea.Msg {
+		if err := g.Save(); err != nil {
+			return guidedSavedMsg{err: err}
+		}
+		return guidedSavedMsg{stack: g.Stack(), svc: g.Service()}
+	}
+}
+
 func (m *StacksModel) applyGuided(g *GuidedModel) tea.Cmd {
 	if m.docker == nil {
 		return nil
@@ -779,9 +806,6 @@ func (m *StacksModel) applyBulk() tea.Cmd {
 func (m *StacksModel) View(w, h int) string {
 	if m.guided != nil {
 		return m.guided.View(m.st, w, h)
-	}
-	if m.picker != nil {
-		return m.picker.View(m.st, w, h)
 	}
 	if m.svcPicker != nil {
 		return m.svcPicker.View(m.st, w, h)
