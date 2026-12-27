@@ -632,9 +632,16 @@ func (m *StacksModel) openGuidedSvc(stack, svc string) tea.Cmd {
 		if list, err := m.docker.ListNodes(); err == nil {
 			nodes = list
 		}
+		// Only overlay networks can be attached to a swarm service, so
+		// the guided picker offers overlay networks only. Networks
+		// already attached in the file stay listed via the model union.
+		nets, err := m.docker.ListOverlayNetworkNames()
+		if err != nil {
+			return guidedLoadedMsg{err: err}
+		}
 		return guidedLoadedMsg{
 			stack: stack, svc: svc, file: f,
-			nets:    sortedKeys(view.Networks),
+			nets:    nets,
 			secrets: sortedKeys(view.Secrets),
 			configs: sortedKeys(view.Configs),
 			nodes:   nodes,

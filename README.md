@@ -55,12 +55,13 @@ On the main window (dashboard):
 - green if available, yellow on paused, blue when drain, red if unavailable/error
 - change availability: upon ENTER key on the current value, a list appears. by selecting one, another ENTER applies the new availability
 - add/remove labels with Insert/Delete
-- Alt+M promotes the selected node to manager, Alt+W demotes it to worker
+- Alt+P promotes the selected node to manager, Alt+D demotes it to worker
 
 #### Networks window
 - filtered to the ones with the `overlay` driver only
 - table-like layout: name, stack, driver, attachable (yes/no), subnet (which is the IPAM IPv4 subnet)
 - on ENTER, a modal appears listing all attached services
+- Insert key adds a network: prompt for a name, creates an attachable overlay network in swarm scope (daemon allocates the subnet)
 - Delete key removes the selected network (with confirm)
 
 #### Services window
@@ -87,13 +88,13 @@ Rollback is deferred for now.
 - [S]TART stack (Alt+S): deploy the selected stack (a yaml file) after the deploy confirmation
 - STO[P] stack (Alt+P): removes all of its services
 - E[D]IT stack (Alt+D): manual edit, call default external editor (or defined by env var EDITOR), then confirm to deploy after validation
-- Guided edit (Alt+Z): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; fields cover entrypoint, command, OOM score (-1000…1000) and container labels besides image/replicas/mode; sections cover Limits (cpu/mem/pids), Update/Rollback policy (parallelism, order, ...), Restart policy, Healthcheck and Stop (signal, grace period) as validated KEY=value rows; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service, INSERT on constraints offers node roles, hostnames, IDs, platforms and full node/engine label `key==value` pairs plus a custom-constraint item, and INSERT on Limits/Update/Rollback/Restart/Health/Stop offers the known keys with value hints, listing each fixed value (failure_action, order, ...) as its own immediately-inserted choice (rollback failure_action is pause|continue per the CLI reference); ↑/↓ or k/j move between fields and rows, TAB jumps to the save/cancel row and back; saving asks whether to deploy the stack now or only write the file; emptied lists are removed from the file instead of left as `[]`
+- Guided edit (Alt+Z): semi-manual edit, selectable lists with helpers secrets, configs, networks and other sections where values are already known; fields cover entrypoint, command, OOM score (-1000…1000) and container labels besides image/replicas/mode; sections cover Limits (cpu/mem/pids), Update/Rollback policy (parallelism, order, ...), Restart policy, Healthcheck and Stop (signal, grace period) as validated KEY=value rows; INSERT on networks/secrets/configs opens a searchable modal adding any available entry to the service (networks offered are overlay only, plus any already attached in the file), INSERT on constraints offers node roles, hostnames, IDs, platforms and full node/engine label `key==value` pairs plus a custom-constraint item, and INSERT on Limits/Update/Rollback/Restart/Health/Stop offers the known keys with value hints, listing each fixed value (failure_action, order, ...) as its own immediately-inserted choice (rollback failure_action is pause|continue per the CLI reference); ↑/↓ or k/j move between fields and rows, TAB jumps to the save/cancel row and back; saving asks whether to deploy the stack now or only write the file; emptied lists are removed from the file instead of left as `[]`
 - Bulk update (Alt+U): check every service in the stack for a newer image digest, confirm, and pin the outdated ones (direct updates, no stack deploy)
 - ENTER: redirects to Services window, with its table filtered to this stack
 - Deploy builds swarm specs from compose (services, networks, file-based secrets/configs); unsupported keys are listed as warnings, prune candidates are shown before confirming; services already matching the daemon are skipped (marked `=` in the plan) so untouched services never roll; updates carry the running image digest so a tag-only file never unpins services; tag-only images missing a daemon digest are resolved from the registry and pinned (lookup failures warn and deploy unpinned)
 - Services edits and Secrets/Configs versioning trigger a full stack deploy automatically; guided edits ask first (Save only or Deploy); these auto-deploys never prune, only explicit Alt+S does
 
-Alt shortcuts are unique per window and never collide with the menu — menu: O T E N R C G; stack actions: S P D Z U; service actions: K U L F; service image: I; node actions: M W; Q quits. U updates in both windows: the selected service in Services, the whole stack in Stacks.
+Alt shortcuts are unique per window and never collide with the menu — menu: O T E N R C G; stack actions: S P D Z U; service actions: K U L F; service image: I; node actions: P D; Q quits. P/D are reused per window (Stacks: stop/edit; Nodes: promote/demote). U updates in both windows: the selected service in Services, the whole stack in Stacks.
 
 #### Secrets and Configs window (one window; Alt+R focuses secrets, Alt+C configs)
 

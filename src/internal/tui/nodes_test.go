@@ -20,18 +20,18 @@ func testNodesModel() *NodesModel {
 
 func TestNodeAltGuards(t *testing.T) {
 	m := NewNodesModel(theme.Get("grayscale"))
-	if msg := m.handleNodeAlt('m')().(StatusMsg); !strings.Contains(msg.Text, "no node selected") {
+	if msg := m.handleNodeAlt('p')().(StatusMsg); !strings.Contains(msg.Text, "no node selected") {
 		t.Errorf("empty: %q", msg.Text)
 	}
 	m = testNodesModel() // cursor on the manager
-	if msg := m.handleNodeAlt('m')().(StatusMsg); !strings.Contains(msg.Text, "already a manager") {
+	if msg := m.handleNodeAlt('p')().(StatusMsg); !strings.Contains(msg.Text, "already a manager") {
 		t.Errorf("promote manager: %q", msg.Text)
 	}
 	m.table.Move(1) // cursor on the worker
-	if msg := m.handleNodeAlt('w')().(StatusMsg); !strings.Contains(msg.Text, "already a worker") {
+	if msg := m.handleNodeAlt('d')().(StatusMsg); !strings.Contains(msg.Text, "already a worker") {
 		t.Errorf("demote worker: %q", msg.Text)
 	}
-	if msg := m.handleNodeAlt('m')().(StatusMsg); !strings.Contains(msg.Text, "unreachable") {
+	if msg := m.handleNodeAlt('p')().(StatusMsg); !strings.Contains(msg.Text, "unreachable") {
 		t.Errorf("promote without docker: %q", msg.Text)
 	}
 	if cmd := m.handleNodeAlt('z'); cmd != nil {

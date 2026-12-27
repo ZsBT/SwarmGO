@@ -83,8 +83,8 @@ type NodeAction struct {
 
 // NodeActions lists the node action shortcuts.
 var NodeActions = []NodeAction{
-	{'m', "promote", "PRO[M]OTE"},
-	{'w', "demote", "DEMOTE to [W]ORKER"},
+	{'p', "promote", "[P]ROMOTE"},
+	{'d', "demote", "[D]EMOTE"},
 }
 
 // QuitKey is the global Alt shortcut that quits the app.
@@ -136,7 +136,7 @@ func runesUnique(keys []rune) bool {
 // ShortcutsValid reports whether the registry is dispatch-safe: the menu
 // scope is unique, every window scope is internally unique, and no window
 // action collides with the menu or quit (those take precedence globally).
-// The same letter may repeat across windows for the same action.
+// The same letter may repeat across windows for intentional per-window actions.
 func ShortcutsValid() bool {
 	global, windows := shortcutScopes()
 	if !runesUnique(global) {
@@ -160,7 +160,7 @@ func ShortcutsValid() bool {
 }
 
 // SharedKeys returns letters registered in more than one window scope,
-// sorted. Only intentional same-action shares belong here.
+// sorted. Only intentional shares belong here.
 func SharedKeys() []rune {
 	_, windows := shortcutScopes()
 	counts := map[rune]int{}

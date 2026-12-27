@@ -70,6 +70,43 @@ func TestServicesOnNetwork(t *testing.T) {
 	}
 }
 
+func TestOverlayCreateOptions(t *testing.T) {
+	opts := overlayCreateOptions()
+	if opts.Driver != "overlay" || opts.Scope != "swarm" || !opts.Attachable {
+		t.Errorf("opts = %+v, want overlay/swarm/attachable", opts)
+	}
+	if opts.Ingress {
+		t.Error("ingress must stay false for a regular attachable network")
+	}
+}
+
+func TestOverlayNetworkNames(t *testing.T) {
+	list := []network.Inspect{
+		{Name: "zeta", Driver: "overlay"},
+		{Name: "bridge", Driver: "bridge"},
+		{Name: "alpha", Driver: "overlay"},
+		{Name: "hostnet", Driver: "host"},
+		{Name: "nonet", Driver: "null"},
+	}
+	got := OverlayNetworkNames(list)
+	if len(got) != 2 || got[0] != "alpha" || got[1] != "zeta" {
+		t.Errorf("names = %v, want [alpha zeta]", got)
+	}
+	if got := OverlayNetworkNames(nil); len(got) != 0 {
+		t.Errorf("empty list: %v", got)
+	}
+}
+
+func TestCreateNetworkGuards(t *testing.T) {
+	c := &Client{} // no daemon client
+	if err := c.CreateNetwork("  "); err == nil {
+		t.Error("empty name accepted")
+	}
+	if err := c.CreateNetwork("good_name"); err == nil {
+		t.Error("nil client accepted without error")
+	}
+}
+
 func TestFormatAttachable(t *testing.T) {
 	if FormatAttachable(true) != "yes" || FormatAttachable(false) != "no" {
 		t.Error("attachable format wrong")

@@ -33,6 +33,7 @@ type NetworksModel struct {
 
 	modal   *OptionModal
 	confirm *OptionModal
+	input   *InputModal
 }
 
 // NewNetworksModel creates the Networks window.
@@ -73,7 +74,7 @@ func (m *NetworksModel) FocusCount() int {
 
 // ModalOpen reports whether a modal captures keys.
 func (m *NetworksModel) ModalOpen() bool {
-	return m.modal != nil || m.confirm != nil
+	return m.modal != nil || m.confirm != nil || m.input != nil
 }
 
 // SetSize adapts the table height to the content area.
@@ -129,6 +130,17 @@ func (m *NetworksModel) Update(msg tea.Msg) tea.Cmd {
 		m.refreshRows()
 		return nil
 	}
+	if m.input != nil {
+		val, cmd, done, cancelled := m.input.Handle(msg)
+		if !done {
+			return cmd
+		}
+		m.input = nil
+		if !cancelled {
+			return m.addNetwork(val)
+		}
+		return cmd
+	}
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return nil
@@ -165,10 +177,34 @@ func (m *NetworksModel) Update(msg tea.Msg) tea.Cmd {
 		m.table.Bottom()
 	case "enter":
 		return m.openServicesModal()
+	case "insert":
+		return m.openAdd()
 	case "delete":
 		return m.openDelete()
 	}
 	return nil
+}
+
+func (m *NetworksModel) openAdd() tea.Cmd {
+	if m.docker == nil {
+		return emitStatus("cannot add network: " + errNoDocker.Error())
+	}
+	m.input = NewInputModal("Add overlay network", "network name", "ENTER create • ESC cancel", 0)
+	return m.input.Focus()
+}
+
+func (m *NetworksModel) addNetwork(val string) tea.Cmd {
+	name := strings.TrimSpace(val)
+	if name == "" {
+		return emitStatus("name is required")
+	}
+	if m.docker == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		err := m.docker.CreateNetwork(name)
+		return networksOpMsg{what: "network " + name + " created", err: err}
+	}
 }
 
 func (m *NetworksModel) openServicesModal() tea.Cmd {
@@ -212,6 +248,9 @@ func (m *NetworksModel) doDelete() tea.Cmd {
 
 // View renders the Networks window in a w*h area.
 func (m *NetworksModel) View(w, h int) string {
+	if m.input != nil {
+		return m.input.View(m.st, w, h)
+	}
 	if m.confirm != nil {
 		return m.confirm.View(m.st, w, h)
 	}
@@ -228,5 +267,5 @@ func (m *NetworksModel) View(w, h int) string {
 		return "\n  " + m.st.Muted.Render("no overlay networks found")
 	}
 	return m.st.Accent.Render("Networks") + "\n\n" + m.table.View() + "\n\n" +
-		m.st.Muted.Render("ENTER attached services • DEL remove")
+		m.st.Muted.Render("ENTER attached services • INS add • DEL remove")
 }

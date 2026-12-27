@@ -1,6 +1,7 @@
 package dockerx
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -100,6 +101,59 @@ func FormatAttachable(attachable bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// OverlayNetworkNames returns the sorted names of the overlay networks
+// in list. Swarm services can only attach to swarm-scoped (overlay)
+// networks, so this is the offer list for attaching a service.
+func OverlayNetworkNames(list []network.Inspect) []string {
+	out := make([]string, 0, len(list))
+	for _, n := range list {
+		if n.Driver == "overlay" {
+			out = append(out, n.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ListOverlayNetworkNames returns the sorted names of all overlay networks.
+func (c *Client) ListOverlayNetworkNames() ([]string, error) {
+	ctx, cancel := c.ctx()
+	defer cancel()
+	list, err := c.cli.NetworkList(ctx, network.ListOptions{
+		Filters: filters.NewArgs(filters.Arg("driver", "overlay")),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return OverlayNetworkNames(list), nil
+}
+
+// overlayCreateOptions returns the swarm-compatible network options used
+// for every user- or deploy-created network: an attachable overlay in
+// swarm scope, with the subnet allocated by the daemon.
+func overlayCreateOptions() network.CreateOptions {
+	return network.CreateOptions{
+		Driver:     "overlay",
+		Scope:      "swarm",
+		Attachable: true,
+	}
+}
+
+// CreateNetwork creates a standalone attachable overlay network.
+func (c *Client) CreateNetwork(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("network name is required")
+	}
+	if c == nil || c.cli == nil {
+		return fmt.Errorf("docker is unreachable")
+	}
+	ctx, cancel := c.ctx()
+	defer cancel()
+	_, err := c.cli.NetworkCreate(ctx, name, overlayCreateOptions())
+	return err
 }
 
 // RemoveNetwork deletes a network.

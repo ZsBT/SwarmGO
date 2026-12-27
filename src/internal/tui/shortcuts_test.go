@@ -19,10 +19,10 @@ func TestShortcutCount(t *testing.T) {
 	}
 }
 
-func TestSharedKeysOnlyUpdate(t *testing.T) {
+func TestSharedKeysIntentional(t *testing.T) {
 	shared := SharedKeys()
-	if len(shared) != 1 || shared[0] != 'u' {
-		t.Errorf("shared = %q, want only 'u'", string(shared))
+	if len(shared) != 3 || shared[0] != 'd' || shared[1] != 'p' || shared[2] != 'u' {
+		t.Errorf("shared = %q, want 'dpu' (stacks/nodes P,D; services/stacks U)", string(shared))
 	}
 }
 

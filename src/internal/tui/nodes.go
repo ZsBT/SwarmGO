@@ -208,7 +208,7 @@ func (m *NodesModel) handleNodeAlt(r rune) tea.Cmd {
 		return emitStatus("no node selected")
 	}
 	switch r {
-	case 'm':
+	case 'p':
 		if n.Manager != "-" {
 			return emitStatus(n.Hostname + " is already a manager")
 		}
@@ -216,7 +216,7 @@ func (m *NodesModel) handleNodeAlt(r rune) tea.Cmd {
 			return emitStatus("cannot promote: " + errNoDocker.Error())
 		}
 		return m.setRole(n, swarm.NodeRole("manager"), "promoted to manager")
-	case 'w':
+	case 'd':
 		if n.Manager == "-" {
 			return emitStatus(n.Hostname + " is already a worker")
 		}
@@ -382,5 +382,5 @@ func (m *NodesModel) View(w, h int) string {
 		return "\n  " + m.st.Muted.Render("no nodes found")
 	}
 	return m.st.Accent.Render("Nodes") + "\n\n" + m.table.View() + "\n\n" +
-		m.st.Muted.Render("ENTER availability • INS/DEL labels • Alt+M promote • Alt+W demote")
+		m.st.Muted.Render("ENTER availability • INS/DEL labels • Alt+P promote • Alt+D demote")
 }
