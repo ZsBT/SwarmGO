@@ -64,7 +64,7 @@ On the main window (dashboard):
 - Delete key removes the selected network (with confirm)
 
 #### Services window
-- table-like layout, displaying: service name, image, sha, replicas, nodes; all table columns size to fit their contents; a service line is red while actual and expected replica counts differ
+- table-like layout, displaying: service name, image, sha, replicas, nodes; all table columns size to fit their contents; a service line is highlighted dark-on-light while actual and expected replica counts differ
 - `/` opens a search box next to the title; from 3 characters the list filters on name, image, and nodes (ENTER keeps the filter, ESC clears it)
 - replicas show the actual and expected count (e.g. 2/4). plus/minus keys increase/decrease the expected count by 1, applies immediately, except when global. ENTER on the replicas cell opens a count input. Scaling updates the service directly and writes back to the file, with no stack deploy. Global services show `glob` instead of a count.
 - image cell shows the image without the SHA. Alt+I (or ENTER on the image item) opens a dialog where the user types the new image; confirming updates the service; any deploy warnings open in an info box

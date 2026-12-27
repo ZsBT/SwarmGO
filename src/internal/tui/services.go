@@ -212,7 +212,7 @@ func (m *ServicesModel) refreshRows() {
 		}
 		style := m.st.Base
 		if s.Actual < 0 || uint64(s.Actual) != s.Expected {
-			style = lipgloss.NewStyle().Foreground(theme.StatusDown)
+			style = m.st.Inverse
 		}
 		rows = append(rows, Row{
 			Cells: []string{

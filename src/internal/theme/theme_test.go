@@ -57,6 +57,7 @@ func TestStylesRender(t *testing.T) {
 			"Accent":   {st.Accent.Render},
 			"Error":    {st.Error.Render},
 			"Selected": {st.Selected.Render},
+			"Inverse":  {st.Inverse.Render},
 		} {
 			if out := style.render("x"); !strings.Contains(out, "x") {
 				t.Errorf("theme %s style %s dropped content: %q", n, name, out)

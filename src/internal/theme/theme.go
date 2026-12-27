@@ -75,6 +75,7 @@ type Styles struct {
 	Selected   lipgloss.Style
 	MenuActive lipgloss.Style
 	Box        lipgloss.Style
+	Inverse    lipgloss.Style
 }
 
 // Styles builds the shared styles for the theme.
@@ -93,5 +94,10 @@ func (t Theme) Styles() Styles {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(t.Border).
 			Padding(1, 2),
+		// Inverse is a dark-on-light highlight that stays readable even
+		// where a colored foreground alone is hard to see.
+		Inverse: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#000000")).
+			Background(t.Text),
 	}
 }

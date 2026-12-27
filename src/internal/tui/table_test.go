@@ -85,6 +85,19 @@ func TestMergeSelected(t *testing.T) {
 	if plain.GetBackground() != sel.GetBackground() {
 		t.Error("plain row should keep the selected background")
 	}
+	inverse := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#000000")).
+		Background(lipgloss.Color("#E0E0E0"))
+	merged = mergeSelected(sel, inverse)
+	if merged.GetBackground() != inverse.GetBackground() {
+		t.Error("inverse row lost its background under the cursor")
+	}
+	if merged.GetForeground() != inverse.GetForeground() {
+		t.Error("inverse row lost its foreground under the cursor")
+	}
+	if !merged.GetBold() {
+		t.Error("inverse row under the cursor should be bold")
+	}
 }
 
 func TestTableCursorCellStyle(t *testing.T) {

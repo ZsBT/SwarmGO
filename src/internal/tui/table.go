@@ -107,9 +107,24 @@ func Fit(s string, w int) string {
 	return s + strings.Repeat(" ", w-len(r))
 }
 
+// hasBackground reports whether the style carries its own background
+// (an unset background reports as lipgloss.NoColor, not nil).
+func hasBackground(s lipgloss.Style) bool {
+	bg := s.GetBackground()
+	if bg == nil {
+		return false
+	}
+	_, noColor := bg.(lipgloss.NoColor)
+	return !noColor
+}
+
 // mergeSelected combines the selected background with the row's own
-// foreground, so the selected line keeps its status color.
+// foreground, so the selected line keeps its status color. Rows with
+// their own background (inverse highlight) keep it; bold marks the cursor.
 func mergeSelected(selected, row lipgloss.Style) lipgloss.Style {
+	if hasBackground(row) {
+		return row.Bold(true)
+	}
 	if fg := row.GetForeground(); fg != nil {
 		return selected.Foreground(fg)
 	}
@@ -182,7 +197,7 @@ func (t Table) View() string {
 			}
 			parts = append(parts, st.Render(Fit(cell, widths[j])))
 		}
-		b.WriteString(strings.Join(parts, "  ") + "\n")
+		b.WriteString(strings.Join(parts, base.Render("  ")) + "\n")
 	}
 	return b.String()
 }
