@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"swarmgo/internal/dockerx"
 	"swarmgo/internal/theme"
 )
@@ -175,17 +176,24 @@ func TestServiceSearchKeys(t *testing.T) {
 	}
 }
 
-func TestServiceMismatchRed(t *testing.T) {
+func TestServiceMismatchInverse(t *testing.T) {
 	m := testServicesModel()
 	m.services = append(m.services, dockerx.ServiceInfo{
 		Name: "demo_bad", Image: "x", Digest: "-", Actual: 1, Expected: 3, Nodes: "n1", Scalable: true,
 	})
 	m.refreshRows()
-	if fg := m.table.Rows[0].Style.GetForeground(); fg == theme.StatusDown {
-		t.Error("converged service styled red")
+	if _, noColor := m.table.Rows[0].Style.GetBackground().(lipgloss.NoColor); !noColor {
+		t.Error("converged service styled inverse")
 	}
-	if fg := m.table.Rows[2].Style.GetForeground(); fg != theme.StatusDown {
-		t.Errorf("mismatched fg = %v", fg)
+	bad := m.table.Rows[2].Style
+	if bad.GetForeground() != m.st.Inverse.GetForeground() {
+		t.Errorf("mismatched fg = %v, want inverse fg", bad.GetForeground())
+	}
+	if bad.GetBackground() != m.st.Inverse.GetBackground() {
+		t.Errorf("mismatched bg = %v, want inverse bg", bad.GetBackground())
+	}
+	if bad.GetForeground() == theme.StatusDown {
+		t.Error("mismatched service still styled red")
 	}
 }
 
