@@ -234,7 +234,7 @@ func stackStyle(st theme.Styles, state dockerx.StackState) lipgloss.Style {
 	case dockerx.StackUnknown:
 		return st.Muted
 	default:
-		return lipgloss.NewStyle().Foreground(theme.StatusDown)
+		return st.Inverse
 	}
 }
 

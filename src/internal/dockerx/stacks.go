@@ -30,9 +30,9 @@ const (
 	StackOK StackState = iota
 	// StackPartial misses at least one service (yellow).
 	StackPartial
-	// StackMissing has no services created (red).
+	// StackMissing has no services created (inverse highlight).
 	StackMissing
-	// StackError has an unloadable compose file (red).
+	// StackError has an unloadable compose file (inverse highlight).
 	StackError
 	// StackUnknown cannot reach docker (muted).
 	StackUnknown

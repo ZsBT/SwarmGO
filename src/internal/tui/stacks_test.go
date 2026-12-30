@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -209,6 +210,38 @@ func TestBulkAppliedStatus(t *testing.T) {
 	for _, want := range []string{"demo", "2 updated", "1 current", "1 failed"} {
 		if !strings.Contains(st.Text, want) {
 			t.Errorf("text misses %q: %q", want, st.Text)
+		}
+	}
+}
+
+func TestStackRedStatesInverse(t *testing.T) {
+	m := testStacksModel()
+	m.stacks = []dockerx.StackInfo{
+		{Name: "ok", Expected: 3, Actual: 3},
+		{Name: "partial", Expected: 3, Actual: 1},
+		{Name: "missing", Expected: 3, Actual: 0},
+		{Name: "error", Expected: 3, Actual: 0, LoadErr: errors.New("boom")},
+		{Name: "unknown", Expected: 3, Actual: -1},
+	}
+	m.refreshRows()
+	for _, idx := range []int{2, 3} {
+		style := m.table.Rows[idx].Style
+		if style.GetForeground() != m.st.Inverse.GetForeground() {
+			t.Errorf("row %d fg = %v, want inverse fg", idx, style.GetForeground())
+		}
+		if style.GetBackground() != m.st.Inverse.GetBackground() {
+			t.Errorf("row %d bg = %v, want inverse bg", idx, style.GetBackground())
+		}
+		if style.GetForeground() == theme.StatusDown {
+			t.Errorf("row %d still styled red", idx)
+		}
+	}
+	if partial := m.table.Rows[1].Style; partial.GetForeground() != theme.StatusPaused {
+		t.Errorf("partial fg = %v, want yellow", partial.GetForeground())
+	}
+	for _, idx := range []int{0, 1, 4} {
+		if m.table.Rows[idx].Style.GetBackground() == m.st.Inverse.GetBackground() {
+			t.Errorf("row %d styled inverse", idx)
 		}
 	}
 }

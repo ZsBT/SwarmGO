@@ -274,6 +274,19 @@ func (c *Client) ScaleService(id string, replicas uint64) error {
 	})
 }
 
+// forceUpdateSpec bumps the ForceUpdate counter so the daemon rolls the
+// service tasks even though no other spec field changes.
+func forceUpdateSpec(spec *swarm.ServiceSpec) error {
+	spec.TaskTemplate.ForceUpdate++
+	return nil
+}
+
+// ForceUpdateService forces a service rollout without changing its spec,
+// like `docker service update --force`.
+func (c *Client) ForceUpdateService(id string) error {
+	return c.UpdateService(id, "", forceUpdateSpec)
+}
+
 // SetServiceImage changes the service image.
 func (c *Client) SetServiceImage(id, image, encodedAuth string) error {
 	return c.UpdateService(id, encodedAuth, func(spec *swarm.ServiceSpec) error {

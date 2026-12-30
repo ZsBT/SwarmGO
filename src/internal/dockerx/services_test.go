@@ -44,6 +44,24 @@ func TestShortDigest(t *testing.T) {
 	}
 }
 
+func TestForceUpdateSpec(t *testing.T) {
+	for _, start := range []uint64{0, 7} {
+		spec := swarm.ServiceSpec{
+			TaskTemplate: swarm.TaskSpec{ForceUpdate: start},
+		}
+		spec.TaskTemplate.ContainerSpec = &swarm.ContainerSpec{Image: "nginx:1.25@sha256:aaa"}
+		if err := forceUpdateSpec(&spec); err != nil {
+			t.Fatalf("forceUpdateSpec: %v", err)
+		}
+		if got := spec.TaskTemplate.ForceUpdate; got != start+1 {
+			t.Errorf("ForceUpdate = %d, want %d", got, start+1)
+		}
+		if img := spec.TaskTemplate.ContainerSpec.Image; img != "nginx:1.25@sha256:aaa" {
+			t.Errorf("image changed to %q", img)
+		}
+	}
+}
+
 func TestServiceInfoOf(t *testing.T) {
 	replicas := uint64(4)
 	svc := swarm.Service{ID: "s1"}

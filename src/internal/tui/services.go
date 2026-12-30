@@ -603,7 +603,13 @@ func (m *ServicesModel) pinToLatest(svc dockerx.ServiceInfo) tea.Cmd {
 			return serviceOpMsg{what: "update check", err: err}
 		}
 		if strings.HasSuffix(svc.FullImage, "@"+digest) {
-			return serviceOpMsg{what: "already up to date (" + dockerx.ShortDigest(svc.FullImage) + ")"}
+			// Already pinned to the latest digest: pinning would be a
+			// no-op, so force a rollout instead (docker service
+			// update --force).
+			if err := m.docker.ForceUpdateService(svc.ID); err != nil {
+				return serviceOpMsg{what: "force update", err: err}
+			}
+			return serviceOpMsg{what: "force updated (" + dockerx.ShortDigest(svc.FullImage) + ")"}
 		}
 		pinned := image + "@" + digest
 		// Selected service only: direct update, no file write-back and no

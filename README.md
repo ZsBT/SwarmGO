@@ -74,7 +74,7 @@ On the main window (dashboard):
 
 ##### Buttons in actions cell:
 - Tasks: modal window appears that lists the timestamp, node, status, error
-- Update: check the latest SHA of the image tag then pin the service to it, making sure it will be pulled; applies to the selected service only, with no stack deploy and no file write-back
+- Update: check the latest SHA of the image tag then pin the service to it, making sure it will be pulled; if already pinned to the latest SHA, force an update instead (equivalent to `docker service update --force`); applies to the selected service only, with no stack deploy and no file write-back
 - Delete
 - Advanced: change published ports and mounts
 - FOLLOW: continuous log view like `docker service logs --tail=100 -f` (long lines wrap instead of cropping; ↑/↓ scroll, END follows, ESC closes)
@@ -84,7 +84,7 @@ On the main window (dashboard):
 Rollback is deferred for now.
 
 #### Stack window
-- table-like layout. all available stacks listed: green if all services created, yellow if at least one service missing, red if all services missing. displays the actual and expected number of services (e.g. 10/12)
+- table-like layout. all available stacks listed: green if all services created, yellow if at least one service missing, highlighted dark-on-light if all services missing or the compose file fails to load. displays the actual and expected number of services (e.g. 10/12)
 - [S]TART stack (Alt+S): deploy the selected stack (a yaml file) after the deploy confirmation
 - STO[P] stack (Alt+P): removes all of its services
 - E[D]IT stack (Alt+D): manual edit, call default external editor (or defined by env var EDITOR), then confirm to deploy after validation
